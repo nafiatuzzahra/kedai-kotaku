@@ -1,7 +1,7 @@
 const settings = {
   storeName: "Kedai KotaKu",
 
-  whatsapp: "625165932721",
+  whatsapp: "6285165932721",
 
   address: "Jl. Argopeni No.30 Wonosobo",
 
