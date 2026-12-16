@@ -3,6 +3,8 @@ const settings = {
 
   whatsapp: "6285165932721",
 
+  whatsappBackup: "6281227609697",
+
   address: "Jl. Argopeni No.30 Wonosobo",
 
   open: "08:00",

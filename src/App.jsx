@@ -1,8 +1,5 @@
 import { useMemo, useState } from "react";
 import Home from "./pages/Home";
-import Admin from "./pages/Admin";
-import Developer from "./pages/Developer";
-import { createOrder } from "./lib/orders";
 
 function App() {
   const [cart, setCart] = useState([]);
@@ -19,24 +16,39 @@ function App() {
   }
 
   function updateCartItem(id, changes) {
-    setCart((current) => current.map((item) => (item.id === id ? { ...item, ...changes } : item)));
+    setCart((current) =>
+      current.map((item) => (item.id === id ? { ...item, ...changes } : item)),
+    );
   }
 
   function removeCartItem(id) {
     setCart((current) => current.filter((item) => item.id !== id));
   }
 
-  async function checkout() {
-    const order = await createOrder({ customerName, customerPhone, items: cart });
+  function clearOrder() {
     setCart([]);
     setCustomerName("");
     setCustomerPhone("");
-    return order;
+    setIsCartOpen(false);
   }
 
-  if (window.location.pathname === "/developer" || window.location.pathname.startsWith("/developer/")) return <Developer />;
-  if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return <Admin />;
-  return <Home cart={cart} cartCount={cartCount} customerName={customerName} customerPhone={customerPhone} onCustomerNameChange={setCustomerName} onCustomerPhoneChange={setCustomerPhone} isCartOpen={isCartOpen} onOpenCart={() => setIsCartOpen(true)} onCloseCart={() => setIsCartOpen(false)} onUpdateCartItem={updateCartItem} onRemoveCartItem={removeCartItem} onAddToCart={addToCart} onCheckout={checkout} />;
+  return (
+    <Home
+      cart={cart}
+      cartCount={cartCount}
+      customerName={customerName}
+      customerPhone={customerPhone}
+      onCustomerNameChange={setCustomerName}
+      onCustomerPhoneChange={setCustomerPhone}
+      isCartOpen={isCartOpen}
+      onOpenCart={() => setIsCartOpen(true)}
+      onCloseCart={() => setIsCartOpen(false)}
+      onUpdateCartItem={updateCartItem}
+      onRemoveCartItem={removeCartItem}
+      onAddToCart={addToCart}
+      onClearOrder={clearOrder}
+    />
+  );
 }
 
 export default App;

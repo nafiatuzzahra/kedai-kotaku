@@ -18,7 +18,7 @@ Website katalog dan pemesanan untuk Kedai KotaKu, Wonosobo. Pengunjung dapat mel
 - Vite 8
 - Tailwind CSS 4
 - React Icons
-- SheetJS (`xlsx`) untuk ekspor Excel
+- Pemesanan langsung melalui WhatsApp tanpa server atau database
 
 ## Menjalankan Proyek
 
@@ -31,12 +31,9 @@ npm run dev
 
 Vite akan menampilkan URL lokal aplikasi di terminal, biasanya `http://localhost:5173`.
 
-## Supabase, Admin, dan Order
+## Pemesanan WhatsApp
 
-- Jalankan SQL pada `supabase/migrations/20260817_initial.sql` melalui Supabase SQL Editor.
-- Buat satu data restaurant dan profile owner/admin yang menghubungkan user Supabase Auth ke restaurant tersebut. Gunakan slug restaurant itu sebagai `VITE_RESTAURANT_SLUG`.
-- Salin `.env.example` menjadi `.env.local`, isi URL dan anon key Supabase. Jangan gunakan service-role key di frontend.
-- Panel admin tersedia pada `/admin` dan memakai Supabase Auth. Order checkout tersimpan dahulu di PostgreSQL, lalu WhatsApp dibuka menggunakan nomor order dari database.
+Website ini bersifat statis. Pesanan dirangkum di browser dan dikirim langsung ke WhatsApp, tanpa akun admin, database, atau server aplikasi. Pelanggan dapat memilih nomor utama atau nomor cadangan jika nomor utama tidak merespons. Status online WhatsApp tidak dapat dideteksi otomatis oleh website.
 
 ## Perintah
 
@@ -56,7 +53,7 @@ npm run preview
 
 ## Mengubah Konten
 
-- Informasi kedai dan nomor WhatsApp: `src/data/Setting.js`
+- Informasi kedai serta nomor WhatsApp utama dan cadangan: `src/data/Setting.js`
 - Data makanan: `src/data/makanan.js`
 - Data minuman: `src/data/minuman.js`
 - Gambar hero, logo, dan poster menu: `src/assets/kotaku/`
