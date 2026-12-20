@@ -6,6 +6,9 @@ function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [serviceMode, setServiceMode] = useState("");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [shippingRuleId, setShippingRuleId] = useState("");
   const cartCount = useMemo(
     () => cart.reduce((total, item) => total + item.quantity, 0),
     [cart],
@@ -29,6 +32,9 @@ function App() {
     setCart([]);
     setCustomerName("");
     setCustomerPhone("");
+    setServiceMode("");
+    setDeliveryAddress("");
+    setShippingRuleId("");
     setIsCartOpen(false);
   }
 
@@ -40,6 +46,12 @@ function App() {
       customerPhone={customerPhone}
       onCustomerNameChange={setCustomerName}
       onCustomerPhoneChange={setCustomerPhone}
+      serviceMode={serviceMode}
+      deliveryAddress={deliveryAddress}
+      shippingRuleId={shippingRuleId}
+      onServiceModeChange={setServiceMode}
+      onDeliveryAddressChange={setDeliveryAddress}
+      onShippingRuleChange={setShippingRuleId}
       isCartOpen={isCartOpen}
       onOpenCart={() => setIsCartOpen(true)}
       onCloseCart={() => setIsCartOpen(false)}

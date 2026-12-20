@@ -10,6 +10,12 @@ const settings = {
   open: "08:00",
 
   close: "22:00",
+
+  deliveryLocations: [
+    { id: "arah kota", label: "Kota", fee: 5000 },
+    { id: "arah unsiq", label: "Unsiq", fee: 5000 },
+  ],
+  minimumDeliveryItems: 3,
 };
 
 export default settings;

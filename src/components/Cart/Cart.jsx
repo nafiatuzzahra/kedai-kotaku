@@ -3,15 +3,149 @@ import { FaTrash } from "react-icons/fa";
 import settings from "../../data/Setting";
 import { createOrder, createWhatsAppUrl } from "../../lib/orders";
 
-function Cart({ items, customerName, customerPhone, onCustomerNameChange, onCustomerPhoneChange, onClearOrder, open, onClose, onUpdate, onRemove }) {
-  const canSend = Boolean(customerName.trim() && customerPhone.trim() && items.length);
+function Cart({
+  items,
+  customerName,
+  customerPhone,
+  serviceMode,
+  deliveryAddress,
+  shippingRuleId,
+  onCustomerNameChange,
+  onCustomerPhoneChange,
+  onServiceModeChange,
+  onDeliveryAddressChange,
+  onShippingRuleChange,
+  onClearOrder,
+  open,
+  onClose,
+  onUpdate,
+  onRemove,
+}) {
+  const deliveryLocation = settings.deliveryLocations.find((location) => location.id === shippingRuleId);
+  const shippingFee = serviceMode === "antar" ? (deliveryLocation?.fee || 0) : 0;
+  const itemCount = items.reduce((sum, item) => sum + Number(item.quantity), 0);
+  const deliveryEligible = itemCount >= settings.minimumDeliveryItems;
+  const canSend = Boolean(
+    customerName.trim()
+      && customerPhone.trim()
+      && items.length
+      && serviceMode
+      && (serviceMode !== "antar" || (deliveryEligible && deliveryAddress.trim() && deliveryLocation)),
+  );
   const order = useMemo(
-    () => (canSend ? createOrder({ customerName, customerPhone, items }) : null),
-    [canSend, customerName, customerPhone, items],
+    () => (canSend
+      ? createOrder({
+          customerName,
+          customerPhone,
+          items,
+          serviceMode,
+          deliveryAddress,
+          shippingFee,
+          shippingLabel: deliveryLocation?.label || "",
+          deliveryLocation: deliveryLocation?.label || "",
+        })
+      : null),
+    [canSend, customerName, customerPhone, items, serviceMode, deliveryAddress, shippingFee, deliveryLocation],
   );
   if (!open) return null;
-  const total = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
+  const subtotal = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
+  const total = subtotal + shippingFee;
 
-  return <div className="fixed inset-0 z-[70] bg-black/45" onClick={onClose}><aside className="ml-auto flex h-full w-full max-w-md flex-col bg-[#fffdf7] shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-stone-200 px-6 py-5"><div><p className="text-xs font-black tracking-[.16em] text-[#e7007d]">PESANANMU</p><h2 className="text-2xl font-black text-[#37251f]">Keranjang</h2></div><button onClick={onClose} className="rounded-full p-2 text-2xl text-stone-500 hover:bg-stone-100" aria-label="Tutup keranjang">×</button></div><div className="flex-1 overflow-y-auto p-5">{items.length === 0 ? <div className="grid h-full place-items-center text-center text-stone-500"><p className="font-bold">Keranjangmu masih kosong.</p></div> : <div className="space-y-4"><div className="grid gap-3 rounded-xl border border-pink-100 bg-[#fff7fb] p-4"><label className="text-xs font-black tracking-wide text-[#8136be]">NAMA PEMESAN<input value={customerName} onChange={(event) => onCustomerNameChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" placeholder="Masukkan nama kamu" /></label><label className="text-xs font-black tracking-wide text-[#8136be]">NOMOR WHATSAPP<input type="tel" value={customerPhone} onChange={(event) => onCustomerPhoneChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" placeholder="Contoh: 08123456789" /></label></div>{items.map((item) => <article key={item.id} className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm"><div className="flex items-start justify-between gap-3"><div><h3 className="font-black text-[#37251f]">{item.name}</h3><p className="mt-1 text-sm font-semibold text-[#8136be]">{item.variant}</p></div><button onClick={() => onRemove(item.id)} className="rounded-lg p-2 text-[#ef2226] hover:bg-red-50" aria-label={`Hapus ${item.name}`}><FaTrash /></button></div><div className="mt-4 flex items-center justify-between"><div className="flex items-center gap-3 rounded-xl bg-stone-100 p-1"><button onClick={() => onUpdate(item.id, { quantity: Math.max(1, item.quantity - 1) })} className="h-8 w-8 rounded-lg bg-white text-lg">−</button><span className="w-5 text-center font-bold">{item.quantity}</span><button onClick={() => onUpdate(item.id, { quantity: item.quantity + 1 })} className="h-8 w-8 rounded-lg bg-white text-lg">+</button></div><p className="font-black text-[#e7007d]">Rp {(item.total * item.quantity).toLocaleString("id-ID")}</p></div></article>)}</div>}</div>{items.length > 0 && <div className="border-t border-stone-200 bg-white p-5"><div className="flex items-center justify-between"><span className="font-bold text-stone-600">Total pesanan</span><span className="text-xl font-black text-[#37251f]">Rp {total.toLocaleString("id-ID")}</span></div><p className="mt-3 text-sm text-stone-600">Pilih nomor WhatsApp untuk mengirim pesanan. Keranjang tetap tersedia jika nomor utama tidak merespons; pilih nomor cadangan.</p><a aria-disabled={!canSend} href={canSend ? createWhatsAppUrl(settings.whatsapp, order) : undefined} target="_blank" rel="noreferrer" className={`mt-3 block w-full rounded-xl py-3 text-center font-bold text-white ${canSend ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>Kirim via WhatsApp utama</a><a aria-disabled={!canSend} href={canSend ? createWhatsAppUrl(settings.whatsappBackup, order) : undefined} target="_blank" rel="noreferrer" className={`mt-2 block w-full rounded-xl border border-[#8136be] py-3 text-center font-bold text-[#8136be] ${canSend ? "hover:bg-purple-50" : "cursor-not-allowed border-stone-300 text-stone-400"}`}>Gunakan WhatsApp cadangan</a><button onClick={onClearOrder} className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-stone-500 hover:bg-stone-100">Selesai, kosongkan keranjang</button></div>}</aside></div>;
+  return (
+    <div className="fixed inset-0 z-[70] bg-black/45" onClick={onClose}>
+      <aside className="ml-auto flex h-full w-full max-w-md flex-col bg-[#fffdf7] shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-stone-200 px-6 py-5">
+          <div><p className="text-xs font-black tracking-[.16em] text-[#e7007d]">PESANANMU</p><h2 className="text-2xl font-black text-[#37251f]">Keranjang</h2></div>
+          <button onClick={onClose} className="rounded-full p-2 text-2xl text-stone-500 hover:bg-stone-100" aria-label="Tutup keranjang">×</button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5">
+          {items.length === 0 ? (
+            <div className="grid h-full place-items-center text-center text-stone-500"><p className="font-bold">Keranjangmu masih kosong.</p></div>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid gap-3 rounded-xl border border-pink-100 bg-[#fff7fb] p-4">
+                <label className="text-xs font-black tracking-wide text-[#8136be]">
+                  NAMA PEMESAN
+                  <input value={customerName} onChange={(event) => onCustomerNameChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" placeholder="Masukkan nama kamu" />
+                </label>
+                <label className="text-xs font-black tracking-wide text-[#8136be]">
+                  NOMOR WHATSAPP
+                  <input type="tel" value={customerPhone} onChange={(event) => onCustomerPhoneChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" placeholder="Contoh: 08123456789" />
+                </label>
+                <fieldset>
+                  <legend className="text-xs font-black tracking-wide text-[#8136be]">PILIH LAYANAN</legend>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {[
+                      ["makan-di-tempat", "Makan di tempat"],
+                      ["bawa-pulang", "Bawa pulang"],
+                      ["antar", "Antar ke lokasi"],
+                    ].map(([value, label]) => (
+                      <label key={value} className={`rounded-lg border p-3 text-center text-sm font-bold ${value === "antar" && !deliveryEligible ? "cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400" : "cursor-pointer text-stone-700"} ${serviceMode === value ? "border-[#e7007d] bg-pink-50 text-[#e7007d]" : "border-pink-200 bg-white"}`}>
+                        <input type="radio" name="service-mode" value={value} checked={serviceMode === value} disabled={value === "antar" && !deliveryEligible} onChange={() => onServiceModeChange(value)} className="mr-2" />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  {!deliveryEligible && (
+                    <p className="mt-2 text-xs font-bold text-amber-700">
+                      Layanan antar memerlukan minimal {settings.minimumDeliveryItems} item. Keranjang saat ini berisi {itemCount} item.
+                    </p>
+                  )}
+                </fieldset>
+                {serviceMode === "antar" && (
+                  <div className="grid gap-3">
+                    <fieldset>
+                      <legend className="text-xs font-black tracking-wide text-[#8136be]">LOKASI PENGIRIMAN</legend>
+                      <div className="mt-2 grid gap-2">
+                        {settings.deliveryLocations.map((location) => (
+                          <label key={location.id} className={`cursor-pointer rounded-lg border p-3 text-sm font-bold ${shippingRuleId === location.id ? "border-[#8136be] bg-purple-50 text-[#8136be]" : "border-pink-200 bg-white text-stone-700"}`}>
+                            <input type="radio" name="delivery-location" value={location.id} checked={shippingRuleId === location.id} onChange={() => onShippingRuleChange(location.id)} className="mr-2" />
+                            {location.label} — Rp {location.fee.toLocaleString("id-ID")}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                    <label className="text-xs font-black tracking-wide text-[#8136be]">
+                      ALAMAT LENGKAP
+                      <textarea value={deliveryAddress} onChange={(event) => onDeliveryAddressChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" rows="2" placeholder="Nama jalan, gedung, atau patokan" />
+                    </label>
+                  </div>
+                )}
+              </div>
+              {items.map((item) => (
+                <article key={item.id} className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <div><h3 className="font-black text-[#37251f]">{item.name}</h3><p className="mt-1 text-sm font-semibold text-[#8136be]">{item.variant}</p></div>
+                    <button onClick={() => onRemove(item.id)} className="rounded-lg p-2 text-[#ef2226] hover:bg-red-50" aria-label={`Hapus ${item.name}`}><FaTrash /></button>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between">
+                    <div className="flex items-center gap-3 rounded-xl bg-stone-100 p-1">
+                      <button onClick={() => onUpdate(item.id, { quantity: Math.max(1, item.quantity - 1) })} className="h-8 w-8 rounded-lg bg-white text-lg">−</button>
+                      <span className="w-5 text-center font-bold">{item.quantity}</span>
+                      <button onClick={() => onUpdate(item.id, { quantity: item.quantity + 1 })} className="h-8 w-8 rounded-lg bg-white text-lg">+</button>
+                    </div>
+                    <p className="font-black text-[#e7007d]">Rp {(item.total * item.quantity).toLocaleString("id-ID")}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+        {items.length > 0 && (
+          <div className="border-t border-stone-200 bg-white p-5">
+            <div className="space-y-1 text-sm">
+              <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Subtotal</span><span className="font-bold">Rp {subtotal.toLocaleString("id-ID")}</span></div>
+              {serviceMode === "antar" && <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Ongkir</span><span className="font-bold">{deliveryLocation ? `Rp ${shippingFee.toLocaleString("id-ID")}` : "Belum dipilih"}</span></div>}
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="font-bold text-stone-600">Total pesanan</span><span className="text-xl font-black text-[#37251f]">Rp {total.toLocaleString("id-ID")}</span></div>
+            <p className="mt-3 text-sm text-stone-600">Pilih nomor WhatsApp untuk mengirim pesanan. Keranjang tetap tersedia jika nomor utama tidak merespons; pilih nomor cadangan.</p>
+            <a aria-disabled={!canSend} href={canSend ? createWhatsAppUrl(settings.whatsapp, order) : undefined} target="_blank" rel="noreferrer" className={`mt-3 block w-full rounded-xl py-3 text-center font-bold text-white ${canSend ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>Kirim via WhatsApp utama</a>
+            <a aria-disabled={!canSend} href={canSend ? createWhatsAppUrl(settings.whatsappBackup, order) : undefined} target="_blank" rel="noreferrer" className={`mt-2 block w-full rounded-xl border border-[#8136be] py-3 text-center font-bold text-[#8136be] ${canSend ? "hover:bg-purple-50" : "cursor-not-allowed border-stone-300 text-stone-400"}`}>Gunakan WhatsApp cadangan</a>
+            <button onClick={onClearOrder} className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-stone-500 hover:bg-stone-100">Selesai, kosongkan keranjang</button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
 }
 export default Cart;

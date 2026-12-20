@@ -6,7 +6,7 @@ import Contact from "../components/Contact/Contact";
 import Footer from "../components/Footer/Footer";
 import Cart from "../components/Cart/Cart";
 
-function Home({ cart, cartCount, customerName, customerPhone, onCustomerNameChange, onCustomerPhoneChange, isCartOpen, onOpenCart, onCloseCart, onUpdateCartItem, onRemoveCartItem, onAddToCart, onClearOrder }) {
+function Home({ cart, cartCount, customerName, customerPhone, onCustomerNameChange, onCustomerPhoneChange, serviceMode, deliveryAddress, shippingRuleId, onServiceModeChange, onDeliveryAddressChange, onShippingRuleChange, isCartOpen, onOpenCart, onCloseCart, onUpdateCartItem, onRemoveCartItem, onAddToCart, onClearOrder }) {
   return (
     <>
       <Navbar cartCount={cartCount} onOpenCart={onOpenCart} />
@@ -17,7 +17,24 @@ function Home({ cart, cartCount, customerName, customerPhone, onCustomerNameChan
         <Contact />
       </main>
       <Footer />
-      <Cart items={cart} customerName={customerName} customerPhone={customerPhone} onCustomerNameChange={onCustomerNameChange} onCustomerPhoneChange={onCustomerPhoneChange} onClearOrder={onClearOrder} open={isCartOpen} onClose={onCloseCart} onUpdate={onUpdateCartItem} onRemove={onRemoveCartItem} />
+      <Cart
+        items={cart}
+        customerName={customerName}
+        customerPhone={customerPhone}
+        serviceMode={serviceMode}
+        deliveryAddress={deliveryAddress}
+        shippingRuleId={shippingRuleId}
+        onCustomerNameChange={onCustomerNameChange}
+        onCustomerPhoneChange={onCustomerPhoneChange}
+        onServiceModeChange={onServiceModeChange}
+        onDeliveryAddressChange={onDeliveryAddressChange}
+        onShippingRuleChange={onShippingRuleChange}
+        onClearOrder={onClearOrder}
+        open={isCartOpen}
+        onClose={onCloseCart}
+        onUpdate={onUpdateCartItem}
+        onRemove={onRemoveCartItem}
+      />
     </>
   );
 }

@@ -1,8 +1,27 @@
-export function createOrder({ customerName, customerPhone, items }) {
+export function createOrder({
+  customerName,
+  customerPhone,
+  items,
+  serviceMode,
+  deliveryAddress,
+  shippingFee = 0,
+  shippingLabel = "",
+  deliveryLocation = "",
+}) {
   const name = customerName.trim();
   const phone = customerPhone.trim();
-  if (!name || !phone || !items.length) {
+  const address = (deliveryAddress || "").trim();
+  if (!name || !phone || !items.length || !serviceMode) {
     throw new Error("Lengkapi data pemesan dan pesanan terlebih dahulu.");
+  }
+  if (serviceMode === "antar" && (!address || !deliveryLocation)) {
+    throw new Error("Lengkapi alamat dan lokasi pengiriman.");
+  }
+  if (
+    serviceMode === "antar"
+    && items.reduce((sum, item) => sum + Number(item.quantity), 0) < 3
+  ) {
+    throw new Error("Layanan antar tersedia minimal 3 item.");
   }
 
   const orderItems = items.map((item) => ({
@@ -14,18 +33,31 @@ export function createOrder({ customerName, customerPhone, items }) {
     subtotal: Number(item.total) * Number(item.quantity),
     note: item.note || "",
   }));
-  const total = orderItems.reduce((sum, item) => sum + item.subtotal, 0);
+  const subtotal = orderItems.reduce((sum, item) => sum + item.subtotal, 0);
+  const fee = serviceMode === "antar" ? Number(shippingFee) : 0;
+  const total = subtotal + fee;
 
   return {
     id: `KK-${Date.now().toString(36).toUpperCase()}`,
     customerName: name,
     customerPhone: phone,
     items: orderItems,
+    serviceMode,
+    deliveryAddress: serviceMode === "antar" ? address : "",
+    shippingLabel: serviceMode === "antar" ? shippingLabel : "",
+    deliveryLocation: serviceMode === "antar" ? deliveryLocation : "",
+    subtotal,
+    shippingFee: fee,
     total,
   };
 }
 
 export function createWhatsAppUrl(phone, order) {
+  const serviceLabels = {
+    "makan-di-tempat": "Makan di tempat",
+    "bawa-pulang": "Bawa pulang",
+    antar: "Antar ke lokasi",
+  };
   const lines = order.items
     .map((item) => {
       const options = item.options.map((option) => option.label).join(", ");
@@ -39,10 +71,18 @@ export function createWhatsAppUrl(phone, order) {
     "",
     `Nama: ${order.customerName}`,
     `WhatsApp: ${order.customerPhone}`,
+    `Jenis layanan: ${serviceLabels[order.serviceMode]}`,
+    ...(order.serviceMode === "antar"
+      ? [`Lokasi: ${order.deliveryLocation}`, `Alamat: ${order.deliveryAddress}`]
+      : []),
     "",
     "Pesanan:",
     lines,
     "",
+    `Subtotal: Rp ${order.subtotal.toLocaleString("id-ID")}`,
+    ...(order.shippingFee
+      ? [`Ongkir: Rp ${order.shippingFee.toLocaleString("id-ID")}`]
+      : []),
     `Total: Rp ${order.total.toLocaleString("id-ID")}`,
   ].join("\n");
 
