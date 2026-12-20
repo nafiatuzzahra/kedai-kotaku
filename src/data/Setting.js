@@ -9,7 +9,7 @@ const settings = {
 
   open: "08:00",
 
-  close: "22:00",
+  close: "20:00",
 
   deliveryLocations: [
     { id: "arah kota", label: "Kota", fee: 5000 },
