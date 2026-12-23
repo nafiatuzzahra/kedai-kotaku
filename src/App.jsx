@@ -1,7 +1,15 @@
 import { useMemo, useState } from "react";
 import Home from "./pages/Home";
+import Admin from "./pages/Admin";
 
 function App() {
+  if (window.location.pathname === "/admin" || window.location.pathname === "/admin/") {
+    return <Admin />;
+  }
+  return <Storefront />;
+}
+
+function Storefront() {
   const [cart, setCart] = useState([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");

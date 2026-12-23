@@ -11,11 +11,13 @@ function MenuModal({ menu, onClose, onAdd }) {
   const optionTotal = Object.values(options).flat().reduce((sum, value) => sum + value.price, 0);
   const total = (variant.price + optionTotal) * quantity;
   const isDrink = variant.options.some((group) => group.id === "topping");
+  const canAdd = menu.available !== false;
 
   function selectOption(group, value) {
     setOptions((current) => {
       const selected = current[group.id] || [];
-      return { ...current, [group.id]: group.type === "checkbox" ? (selected.some((item) => item.label === value.label) ? selected.filter((item) => item.label !== value.label) : [...selected, value]) : [value] };
+      const selectedValue = { ...value, groupId: group.id };
+      return { ...current, [group.id]: group.type === "checkbox" ? (selected.some((item) => item.label === value.label) ? selected.filter((item) => item.label !== value.label) : [...selected, selectedValue]) : [selectedValue] };
     });
   }
 
@@ -27,7 +29,7 @@ function MenuModal({ menu, onClose, onAdd }) {
         {variant.options.map((group) => <div key={group.id} className="mt-5"><p className="mb-2 font-bold">{group.title}{group.required && <span className="ml-1 text-red-500">*</span>}</p>{group.values.map((value) => { const checked = (options[group.id] || []).some((item) => item.label === value.label); return <label key={value.label} className="mb-2 flex cursor-pointer items-center justify-between rounded-xl border p-3"><span><input className="mr-3" type={group.type} name={group.type === "radio" ? group.id : undefined} checked={checked} onChange={() => selectOption(group, value)} />{value.label}</span>{value.price > 0 && <span>+Rp {value.price.toLocaleString("id-ID")}</span>}</label>; })}</div>)}
         <div className="mt-5"><label className="font-bold" htmlFor="note">Catatan pesanan</label><textarea id="note" value={note} onChange={(event) => setNote(event.target.value)} className="mt-2 w-full rounded-xl border p-3" rows="2" placeholder={isDrink ? "Contoh: kurang es atau tanpa gula" : "Contoh: jangan terlalu pedas"} /></div>
         <div className="mt-5 flex items-center justify-between"><div className="flex items-center gap-4 rounded-xl bg-stone-100 p-2"><button onClick={() => setQuantity((value) => Math.max(1, value - 1))} className="h-8 w-8 rounded-lg bg-white text-xl">−</button><span className="w-4 text-center font-bold">{quantity}</span><button onClick={() => setQuantity((value) => value + 1)} className="h-8 w-8 rounded-lg bg-white text-xl">+</button></div><p className="font-bold">Rp {total.toLocaleString("id-ID")}</p></div>
-        <button onClick={() => onAdd({ name: menu.name, variant: variant.name, options: Object.values(options).flat(), quantity, note, total: variant.price + optionTotal })} className="mt-6 w-full rounded-xl bg-red-500 py-3 font-bold text-white transition hover:bg-red-600">Tambah ke keranjang</button>
+        <button disabled={!canAdd} onClick={() => onAdd({ menuId: menu.id, variantId: variant.id, name: menu.name, variant: variant.name, options: Object.values(options).flat(), quantity, note, total: variant.price + optionTotal })} className="mt-6 w-full rounded-xl bg-red-500 py-3 font-bold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:bg-stone-400">{canAdd ? "Tambah ke keranjang" : "Menu sedang habis"}</button>
       </div>
     </div>
   );

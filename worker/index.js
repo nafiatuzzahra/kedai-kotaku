@@ -1,0 +1,720 @@
+import settings from "../src/data/Setting.js";
+import { json, requireAdmin } from "./auth.js";
+import { calculateOrder, canTransitionOrder, STATUS } from "./domain.js";
+import {
+  formatOrderMessages,
+  formatOwnerDailySummary,
+  getTelegramEvent,
+  parseTelegramAction,
+  roleNames,
+  validateTelegramRoleIds,
+} from "./telegram.js";
+
+const orderWindowSeconds = 600;
+const orderLimitPerWindow = 5;
+
+const defaultStoreConfig = {
+  ordersOpen: true,
+  manualQrisUrl: "",
+  minimumDeliveryItems: settings.minimumDeliveryItems,
+  deliveryLocations: settings.deliveryLocations,
+};
+
+function mapOrderRow(row) {
+  return {
+    orderNumber: row.order_number,
+    customerName: row.customer_name,
+    customerPhone: row.customer_phone,
+    serviceMode: row.service_mode,
+    deliveryAddress: row.delivery_address,
+    deliveryLocation: row.delivery_location,
+    items: JSON.parse(row.items_json),
+    subtotal: row.subtotal,
+    shippingFee: row.shipping_fee,
+    total: row.total,
+    paymentMode: row.payment_mode,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function telegramApi(env, method, parameters) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN belum dikonfigurasi.");
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(parameters),
+  });
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(`Telegram ${method} mengembalikan respons yang tidak valid.`);
+  }
+  if (!response.ok || result.ok !== true) {
+    throw new Error(`Telegram ${method} gagal: ${result.description || response.statusText}.`);
+  }
+  return result.result;
+}
+
+async function roleChatIds(db, role) {
+  const rows = await db.prepare("SELECT chat_id FROM telegram_role_chats WHERE role = ? ORDER BY chat_id").bind(role).all();
+  return rows.results.map((row) => row.chat_id);
+}
+
+async function notifyRole(db, env, role, messages, replyMarkup) {
+  const chatIds = await roleChatIds(db, role);
+  if (!chatIds.length) {
+    console.error("Telegram role has no configured chat IDs", { role });
+    return { warning: true };
+  }
+  let warning = false;
+  for (const chatId of chatIds) {
+    for (let index = 0; index < messages.length; index += 1) {
+      try {
+        await telegramApi(env, "sendMessage", {
+          chat_id: chatId,
+          text: messages[index],
+          ...(replyMarkup && index === messages.length - 1 ? { reply_markup: replyMarkup } : {}),
+        });
+      } catch (error) {
+        console.error("Telegram notification failed", { role, message: error.message });
+        warning = true;
+        break;
+      }
+    }
+  }
+  return { warning };
+}
+
+function orderKeyboard(action, orderNumber, label) {
+  return {
+    inline_keyboard: [[{
+      text: label,
+      callback_data: `${action}:${orderNumber}`,
+    }]],
+  };
+}
+
+async function notifyNewOrder(db, env, order) {
+  return notifyRole(
+    db,
+    env,
+    "admin",
+    formatOrderMessages(order, "admin"),
+    order.paymentMode === "manual" && order.status === STATUS.pending
+      ? orderKeyboard("pay", order.orderNumber, "Tandai Lunas")
+      : undefined,
+  );
+}
+
+async function notifyOrderStatus(db, env, orderNumber, status) {
+  const row = await db.prepare(`
+    SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
+      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, status,
+      created_at, updated_at
+    FROM orders WHERE order_number = ?
+  `).bind(orderNumber).first();
+  if (!row) {
+    console.error("Telegram status notification skipped: order not found", { orderNumber });
+    return { warning: true };
+  }
+  const order = mapOrderRow(row);
+  order.status = status;
+  const destinations = ["admin"];
+  if (status === STATUS.paid) destinations.push("kitchen");
+  let warning = false;
+  for (const role of destinations) {
+    const result = await notifyRole(
+      db,
+      env,
+      role,
+      formatOrderMessages(order, role),
+      role === "kitchen" && status === STATUS.paid
+        ? orderKeyboard("complete", orderNumber, "Tandai Selesai")
+        : undefined,
+    );
+    warning ||= result.warning;
+  }
+  return { warning };
+}
+
+function secretsMatch(expected, actual) {
+  if (!expected || !actual) return false;
+  const expectedBytes = new TextEncoder().encode(expected);
+  const actualBytes = new TextEncoder().encode(actual);
+  if (expectedBytes.length !== actualBytes.length) return false;
+  let difference = 0;
+  for (let index = 0; index < expectedBytes.length; index += 1) {
+    difference |= expectedBytes[index] ^ actualBytes[index];
+  }
+  return difference === 0;
+}
+
+function jakartaDate(date) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+async function sendOwnerDailySummary(env, date) {
+  const db = requireDatabase(env);
+  const summary = await db.prepare(`
+    SELECT COUNT(*) AS order_count,
+      SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN 1 ELSE 0 END) AS paid_count,
+      COALESCE(SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN total ELSE 0 END), 0) AS sales_total
+    FROM orders WHERE date(created_at, '+7 hours') = ?
+  `).bind(date).first();
+  const result = await notifyRole(db, env, "owner", [formatOwnerDailySummary({
+    date,
+    orderCount: summary.order_count,
+    paidCount: summary.paid_count,
+    salesTotal: summary.sales_total,
+  })]);
+  if (result.warning) console.error("Owner daily summary was not delivered", { date });
+}
+
+function isApiPath(pathname) {
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+
+async function readJson(request, maxBytes = 20_000) {
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (declaredLength > maxBytes) {
+    const error = new Error("Ukuran data terlalu besar.");
+    error.status = 413;
+    throw error;
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    const error = new Error("Ukuran data terlalu besar.");
+    error.status = 413;
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    const error = new Error("Format permintaan tidak valid.");
+    error.status = 400;
+    throw error;
+  }
+}
+
+function requireDatabase(env) {
+  if (!env.DB) {
+    const error = new Error("Layanan pemesanan belum tersedia.");
+    error.status = 503;
+    throw error;
+  }
+  return env.DB;
+}
+
+async function storeConfig(db) {
+  const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'store'").first();
+  if (!row) return { ...defaultStoreConfig };
+  return { ...defaultStoreConfig, ...JSON.parse(row.value_json) };
+}
+
+async function publicMenu(db) {
+  const [rows, config] = await Promise.all([
+    db.prepare("SELECT id, menu_json, available FROM menu_items ORDER BY rowid").all(),
+    storeConfig(db),
+  ]);
+  if (!rows.results.length) {
+    return json({ error: "Katalog sedang disiapkan." }, 503);
+  }
+  return json({
+    items: rows.results.map((row) => ({ ...JSON.parse(row.menu_json), available: row.available === 1 })),
+    ordersOpen: config.ordersOpen,
+    manualQrisUrl: config.manualQrisUrl,
+  });
+}
+
+async function rateLimitOrder(db, env, phone, request) {
+  if (!env.ORDER_RATE_LIMIT_SECRET) {
+    const error = new Error("Pembatas spam belum dikonfigurasi.");
+    error.status = 503;
+    throw error;
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.ORDER_RATE_LIMIT_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const windowStart = Math.floor(Date.now() / 1000 / orderWindowSeconds) * orderWindowSeconds;
+  const identifiers = [{ value: `phone:${phone}`, limit: orderLimitPerWindow }];
+  const clientIp = request.headers.get("CF-Connecting-IP");
+  if (clientIp) identifiers.push({ value: `ip:${clientIp}`, limit: 15 });
+
+  for (const identifier of identifiers) {
+    const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(identifier.value)));
+    const bucketHash = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const result = await db.prepare(`
+      INSERT INTO order_rate_limits (phone_hash, window_start, order_count)
+      VALUES (?, ?, 1)
+      ON CONFLICT(phone_hash) DO UPDATE SET
+        order_count = CASE
+          WHEN order_rate_limits.window_start = excluded.window_start THEN order_rate_limits.order_count + 1
+          ELSE 1
+        END,
+        window_start = excluded.window_start
+      RETURNING order_count
+    `).bind(bucketHash, windowStart).first();
+    if (result.order_count > identifier.limit) {
+      const error = new Error("Terlalu banyak percobaan pemesanan. Coba lagi beberapa saat.");
+      error.status = 429;
+      throw error;
+    }
+  }
+}
+
+async function createOrder(request, db, env) {
+  const body = await readJson(request);
+  if (typeof body.website !== "string" || body.website.trim()) {
+    const error = new Error("Permintaan tidak dapat diproses.");
+    error.status = 400;
+    throw error;
+  }
+  const config = await storeConfig(db);
+  if (!config.ordersOpen) {
+    const error = new Error("Pemesanan sedang ditutup.");
+    error.status = 409;
+    throw error;
+  }
+  const catalogRows = await db.prepare("SELECT id, menu_json, available FROM menu_items").all();
+  const catalog = catalogRows.results.map((row) => ({
+    data: JSON.parse(row.menu_json),
+    available: row.available === 1,
+  }));
+  const order = calculateOrder(body, catalog, config);
+  await rateLimitOrder(db, env, order.customerPhone, request);
+
+  const now = new Date().toISOString();
+  const randomPart = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase();
+  const orderNumber = `KK-${Date.now().toString(36).toUpperCase()}-${randomPart}`;
+  const eventId = crypto.randomUUID();
+  const statements = [
+    db.prepare(`
+      INSERT INTO orders (
+        order_number, customer_name, customer_phone, service_mode, delivery_address,
+        delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
+    `).bind(
+      orderNumber,
+      order.customerName,
+      order.customerPhone,
+      order.serviceMode,
+      order.deliveryAddress,
+      order.deliveryLocation,
+      JSON.stringify(order.items),
+      order.subtotal,
+      order.shippingFee,
+      order.total,
+      STATUS.pending,
+      now,
+      now,
+    ),
+    db.prepare(`
+      INSERT INTO order_events (id, order_number, old_status, new_status, actor, created_at)
+      VALUES (?, ?, NULL, ?, 'customer', ?)
+    `).bind(eventId, orderNumber, STATUS.pending, now),
+  ];
+  await db.batch(statements);
+  const savedOrder = {
+    ...order,
+    orderNumber,
+    paymentMode: "manual",
+    status: STATUS.pending,
+    createdAt: now,
+    manualQrisUrl: config.manualQrisUrl,
+  };
+  let notificationWarning;
+  try {
+    notificationWarning = (await notifyNewOrder(db, env, savedOrder)).warning;
+  } catch (error) {
+    console.error("New order Telegram notification failed", { message: error.message });
+    notificationWarning = true;
+  }
+  return json({
+    ...savedOrder,
+    notificationWarning,
+  }, 201);
+}
+
+async function adminOrders(db) {
+  const rows = await db.prepare(`
+    SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
+      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, status,
+      created_at, updated_at
+    FROM orders ORDER BY created_at DESC LIMIT 100
+  `).all();
+  return json(rows.results.map((row) => ({
+    orderNumber: row.order_number,
+    customerName: row.customer_name,
+    customerPhone: row.customer_phone,
+    serviceMode: row.service_mode,
+    deliveryAddress: row.delivery_address,
+    deliveryLocation: row.delivery_location,
+    items: JSON.parse(row.items_json),
+    subtotal: row.subtotal,
+    shippingFee: row.shipping_fee,
+    total: row.total,
+    paymentMode: row.payment_mode,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  })));
+}
+
+async function adminSummary(db) {
+  const todayJakarta = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+  const summary = await db.prepare(`
+    SELECT COUNT(*) AS order_count,
+      COALESCE(SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN total ELSE 0 END), 0) AS sales_total
+    FROM orders
+    WHERE date(created_at, '+7 hours') = ?
+  `).bind(todayJakarta).first();
+  return json({ date: todayJakarta, orderCount: summary.order_count, salesTotal: summary.sales_total });
+}
+
+async function changeOrderStatus(db, orderNumber, status, actor, allowAlready = false) {
+  const current = await db.prepare("SELECT status FROM orders WHERE order_number = ?").bind(orderNumber).first();
+  if (!current) {
+    const error = new Error("Pesanan tidak ditemukan.");
+    error.status = 404;
+    throw error;
+  }
+  if (allowAlready && current.status === status) {
+    return { orderNumber, status, updatedAt: null, changed: false };
+  }
+  if (!canTransitionOrder(current.status, status)) {
+    const error = new Error("Perubahan status pesanan tidak diizinkan.");
+    error.status = 409;
+    throw error;
+  }
+  const now = new Date().toISOString();
+  const [result] = await db.batch([
+    db.prepare(`
+      UPDATE orders SET status = ?, updated_at = ?
+      WHERE order_number = ? AND status = ?
+    `).bind(status, now, orderNumber, current.status),
+    db.prepare(`
+      INSERT INTO order_events (id, order_number, old_status, new_status, actor, created_at)
+      SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0
+    `).bind(crypto.randomUUID(), orderNumber, current.status, status, actor, now),
+  ]);
+  if (!result.meta.changes) {
+    const error = new Error("Status pesanan berubah. Muat ulang daftar pesanan.");
+    error.status = 409;
+    throw error;
+  }
+  return { orderNumber, status, updatedAt: now, changed: true };
+}
+
+async function updateOrderStatus(request, db, env, orderNumber, actor) {
+  const { status } = await readJson(request, 2_000);
+  if (!Object.values(STATUS).includes(status)) {
+    const error = new Error("Status pesanan tidak valid.");
+    error.status = 400;
+    throw error;
+  }
+  const result = await changeOrderStatus(db, orderNumber, status, actor);
+  let notificationWarning;
+  try {
+    notificationWarning = (await notifyOrderStatus(db, env, orderNumber, status)).warning;
+  } catch (error) {
+    console.error("Order status Telegram notification failed", { message: error.message });
+    notificationWarning = true;
+  }
+  return json({ ...result, notificationWarning });
+}
+
+async function adminMenu(db) {
+  const rows = await db.prepare("SELECT id, category, menu_json, available FROM menu_items ORDER BY rowid").all();
+  return json(rows.results.map((row) => ({
+    ...JSON.parse(row.menu_json),
+    available: row.available === 1,
+  })));
+}
+
+async function updateMenuItem(request, db, menuId) {
+  const body = await readJson(request, 5_000);
+  if (typeof body.available !== "boolean" || !body.prices || typeof body.prices !== "object" || Array.isArray(body.prices)) {
+    const error = new Error("Perubahan menu tidak valid.");
+    error.status = 400;
+    throw error;
+  }
+  const row = await db.prepare("SELECT menu_json FROM menu_items WHERE id = ?").bind(menuId).first();
+  if (!row) {
+    const error = new Error("Menu tidak ditemukan.");
+    error.status = 404;
+    throw error;
+  }
+  const data = JSON.parse(row.menu_json);
+  const validVariantIds = new Set(data.variants.map((variant) => variant.id));
+  for (const [variantId, price] of Object.entries(body.prices)) {
+    if (!validVariantIds.has(variantId) || !Number.isSafeInteger(price) || price < 0 || price > 10_000_000) {
+      const error = new Error("Harga varian tidak valid.");
+      error.status = 400;
+      throw error;
+    }
+  }
+  data.variants = data.variants.map((variant) => (
+    Object.hasOwn(body.prices, variant.id) ? { ...variant, price: body.prices[variant.id] } : variant
+  ));
+  await db.prepare(`
+    UPDATE menu_items SET menu_json = ?, available = ?, updated_at = ? WHERE id = ?
+  `).bind(JSON.stringify(data), body.available ? 1 : 0, new Date().toISOString(), menuId).run();
+  return json({ ...data, available: body.available });
+}
+
+async function updateStoreSettings(request, db) {
+  const body = await readJson(request, 5_000);
+  if (typeof body.ordersOpen !== "boolean" || typeof body.manualQrisUrl !== "string") {
+    const error = new Error("Pengaturan tidak valid.");
+    error.status = 400;
+    throw error;
+  }
+  const manualQrisUrl = body.manualQrisUrl.trim();
+  if (manualQrisUrl && !manualQrisUrl.startsWith("/")) {
+    let parsed;
+    try {
+      parsed = new URL(manualQrisUrl);
+    } catch {
+      const error = new Error("URL gambar QRIS tidak valid.");
+      error.status = 400;
+      throw error;
+    }
+    if (parsed.protocol !== "https:") {
+      const error = new Error("URL gambar QRIS harus menggunakan HTTPS.");
+      error.status = 400;
+      throw error;
+    }
+  } else if (manualQrisUrl.startsWith("//")) {
+    const error = new Error("URL gambar QRIS tidak valid.");
+    error.status = 400;
+    throw error;
+  }
+  const config = { ...defaultStoreConfig, ordersOpen: body.ordersOpen, manualQrisUrl };
+  await db.prepare(`
+    INSERT INTO settings (key, value_json, updated_at) VALUES ('store', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+  `).bind(JSON.stringify(config), new Date().toISOString()).run();
+  return json(config);
+}
+
+async function getAdminTelegramRoles(db, env) {
+  const rows = await db.prepare("SELECT role, chat_id FROM telegram_role_chats ORDER BY role, chat_id").all();
+  const roles = Object.fromEntries(roleNames.map((role) => [role, []]));
+  for (const row of rows.results) roles[row.role].push(row.chat_id);
+  return json({
+    roles,
+    credentialsConfigured: Boolean(
+      env.TELEGRAM_BOT_TOKEN && isValidTelegramWebhookSecret(env.TELEGRAM_WEBHOOK_SECRET),
+    ),
+  });
+}
+
+async function saveAdminTelegramRoles(request, db) {
+  const body = await readJson(request, 10_000);
+  let roles;
+  try {
+    roles = validateTelegramRoleIds(body.roles);
+  } catch (error) {
+    error.status = 400;
+    throw error;
+  }
+  const statements = [db.prepare("DELETE FROM telegram_role_chats")];
+  const createdAt = new Date().toISOString();
+  for (const role of roleNames) {
+    for (const chatId of roles[role]) {
+      statements.push(db.prepare(`
+        INSERT INTO telegram_role_chats (chat_id, role, created_at) VALUES (?, ?, ?)
+      `).bind(chatId, role, createdAt));
+    }
+  }
+  await db.batch(statements);
+  return json({ roles });
+}
+
+async function setupTelegramWebhook(request, env) {
+  if (!env.TELEGRAM_BOT_TOKEN || !isValidTelegramWebhookSecret(env.TELEGRAM_WEBHOOK_SECRET)) {
+    const error = new Error("Secret Telegram belum dikonfigurasi.");
+    error.status = 503;
+    throw error;
+  }
+  const webhook = new URL("/api/webhooks/telegram", new URL(request.url).origin);
+  if (webhook.protocol !== "https:") {
+    const error = new Error("Webhook Telegram hanya dapat dipasang pada URL HTTPS.");
+    error.status = 400;
+    throw error;
+  }
+  const url = webhook.toString();
+  await telegramApi(env, "setWebhook", {
+    url,
+    secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+    allowed_updates: ["message", "callback_query"],
+  });
+  return json({ configured: true, webhookUrl: url });
+}
+
+async function answerTelegramCallback(env, callback, text) {
+  if (!callback?.id) return;
+  await telegramApi(env, "answerCallbackQuery", {
+    callback_query_id: callback.id,
+    text,
+    show_alert: false,
+  });
+}
+
+async function telegramWebhook(request, db, env) {
+  if (!secretsMatch(env.TELEGRAM_WEBHOOK_SECRET, request.headers.get("X-Telegram-Bot-Api-Secret-Token"))) {
+    return json({ error: "Webhook tidak diizinkan." }, 401);
+  }
+  const update = await readJson(request, 32_000);
+  if (!update || typeof update !== "object" || !Number.isSafeInteger(update.update_id)) {
+    return json({ error: "Update Telegram tidak valid." }, 400);
+  }
+  const event = getTelegramEvent(update);
+  if (!event) return json({ ok: true });
+
+  if (event.callback) {
+    const action = parseTelegramAction(event.callback.data);
+    if (!action) {
+      await answerTelegramCallback(env, event.callback, "Aksi tidak dikenali.");
+      return json({ ok: true });
+    }
+    const requiredRole = action.action === "pay" ? "admin" : "kitchen";
+    const authorization = await db.prepare(`
+      SELECT 1 AS allowed FROM telegram_role_chats WHERE chat_id = ? AND role = ?
+    `).bind(event.chatId, requiredRole).first();
+    if (!authorization) {
+      await answerTelegramCallback(env, event.callback, "Chat ini tidak memiliki izin untuk aksi tersebut.");
+      return json({ ok: true });
+    }
+
+    const targetStatus = action.action === "pay" ? STATUS.paid : STATUS.complete;
+    const orderRow = await db.prepare("SELECT payment_mode FROM orders WHERE order_number = ?")
+      .bind(action.orderNumber).first();
+    if (!orderRow) {
+      await answerTelegramCallback(env, event.callback, "Pesanan tidak ditemukan.");
+      return json({ ok: true });
+    }
+    if (action.action === "pay" && orderRow?.payment_mode !== "manual") {
+      await answerTelegramCallback(env, event.callback, "Pembayaran otomatis tidak dapat dilunasi lewat tombol manual.");
+      return json({ ok: true });
+    }
+
+    let result;
+    try {
+      result = await changeOrderStatus(db, action.orderNumber, targetStatus, `telegram:${requiredRole}`, true);
+    } catch (error) {
+      if (error.status === 404 || error.status === 409) {
+        await answerTelegramCallback(env, event.callback, error.message);
+        return json({ ok: true });
+      }
+      throw error;
+    }
+    if (!result.changed) {
+      await answerTelegramCallback(env, event.callback, "Status pesanan ini sudah diperbarui.");
+      return json({ ok: true });
+    }
+    let notificationWarning;
+    try {
+      notificationWarning = (await notifyOrderStatus(db, env, action.orderNumber, targetStatus)).warning;
+    } catch (error) {
+      console.error("Telegram callback status notification failed", { message: error.message });
+      notificationWarning = true;
+    }
+    await answerTelegramCallback(
+      env,
+      event.callback,
+      notificationWarning ? "Status berubah, tetapi sebagian notifikasi gagal dikirim." : `Pesanan ditandai ${targetStatus}.`,
+    );
+    return json({ ok: true });
+  }
+
+  if (event.text.trim().split(/\s+/, 1)[0] === "/start") {
+    await telegramApi(env, "sendMessage", {
+      chat_id: event.chatId,
+      text: `Chat ID privat Anda: ${event.chatId}`,
+    });
+  }
+  return json({ ok: true });
+}
+
+function isValidTelegramWebhookSecret(secret) {
+  return typeof secret === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(secret);
+}
+
+async function routeApi(request, env) {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const method = request.method.toUpperCase();
+  const db = requireDatabase(env);
+
+  if (pathname === "/api/webhooks/telegram" && method === "POST") {
+    return telegramWebhook(request, db, env);
+  }
+  if (pathname === "/api/menu" && method === "GET") return publicMenu(db);
+
+  if (pathname === "/api/orders" && method === "POST") {
+    const origin = request.headers.get("origin");
+    if (origin && origin !== url.origin) return json({ error: "Asal permintaan tidak diizinkan." }, 403);
+    return createOrder(request, db, env);
+  }
+
+  if (pathname.startsWith("/api/admin/")) {
+    const access = await requireAdmin(request, env);
+    if (access.response) return access.response;
+    const adminPath = pathname.slice("/api/admin".length);
+
+    if (adminPath === "/orders" && method === "GET") return adminOrders(db);
+    if (adminPath === "/orders" && method !== "GET") return json({ error: "Metode tidak diizinkan." }, 405);
+    if (adminPath === "/summary/today" && method === "GET") return adminSummary(db);
+    if (adminPath === "/telegram/roles" && method === "GET") return getAdminTelegramRoles(db, env);
+    if (adminPath === "/telegram/roles" && method === "PUT") return saveAdminTelegramRoles(request, db);
+    if (adminPath === "/telegram/setup" && method === "POST") return setupTelegramWebhook(request, env);
+
+    const statusMatch = adminPath.match(/^\/orders\/([^/]+)\/status$/);
+    if (statusMatch && method === "POST") {
+      return updateOrderStatus(request, db, env, decodeURIComponent(statusMatch[1]), access.identity.email);
+    }
+
+    if (adminPath === "/menu" && method === "GET") return adminMenu(db);
+    const menuMatch = adminPath.match(/^\/menu\/([^/]+)$/);
+    if (menuMatch && method === "PATCH") {
+      return updateMenuItem(request, db, decodeURIComponent(menuMatch[1]));
+    }
+
+    if (adminPath === "/settings" && method === "GET") return json(await storeConfig(db));
+    if (adminPath === "/settings" && method === "PATCH") return updateStoreSettings(request, db);
+    return json({ error: "Endpoint admin tidak ditemukan." }, 404);
+  }
+
+  return json({ error: "Endpoint tidak ditemukan." }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!isApiPath(url.pathname)) return env.ASSETS.fetch(request);
+    try {
+      return await routeApi(request, env);
+    } catch (error) {
+      const status = Number.isInteger(error.status) ? error.status : 500;
+      if (status >= 500) console.error("API request failed", { path: url.pathname, message: error.message });
+      return json({ error: status >= 500 ? "Layanan sedang bermasalah. Coba lagi atau gunakan WhatsApp." : error.message }, status);
+    }
+  },
+  async scheduled(controller, env, context) {
+    const previousJakartaDate = jakartaDate(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    context.waitUntil(sendOwnerDailySummary(env, previousJakartaDate).catch((error) => {
+      console.error("Owner daily summary job failed", { message: error.message });
+    }));
+  },
+};

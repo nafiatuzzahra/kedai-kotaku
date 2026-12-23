@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kedai-kotaku",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-22",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kedai-kotaku",
+      "database_id": "4b63caf0-f854-4d9e-b31f-22b5e2fcec5a",
+      "migrations_dir": "cloudflare/migrations",
+    },
+  ],
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    "ADMIN_EMAILS": "",
+  },
+}

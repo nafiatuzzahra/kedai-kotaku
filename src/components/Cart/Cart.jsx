@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { FaTrash } from "react-icons/fa";
 import settings from "../../data/Setting";
 import { createOrder, createWhatsAppUrl } from "../../lib/orders";
@@ -47,9 +47,68 @@ function Cart({
       : null),
     [canSend, customerName, customerPhone, items, serviceMode, deliveryAddress, shippingFee, deliveryLocation],
   );
+  const [submitting, setSubmitting] = useState(false);
+  const [serverOrder, setServerOrder] = useState(null);
+  const [fallbackOrder, setFallbackOrder] = useState(null);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [website, setWebsite] = useState("");
   if (!open) return null;
   const subtotal = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
   const total = subtotal + shippingFee;
+
+  async function submitOrder() {
+    if (!canSend || !order || submitting) return;
+    setSubmitting(true);
+    setErrorMessage("");
+    setFallbackOrder(null);
+    try {
+      const response = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          customerName,
+          customerPhone,
+          serviceMode,
+          deliveryAddress,
+          deliveryLocationId: shippingRuleId,
+          website,
+          items: items.map((item) => ({
+            menuId: item.menuId,
+            variantId: item.variantId,
+            quantity: Number(item.quantity),
+            note: item.note || "",
+            options: item.options.map((option) => ({
+              groupId: option.groupId,
+              valueLabel: option.label,
+            })),
+          })),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (response.status >= 500) {
+          setFallbackOrder(order);
+          setErrorMessage(result.error || "Pemesanan online tidak tersedia.");
+        } else {
+          setErrorMessage(result.error || "Periksa kembali data pesanan.");
+        }
+        return;
+      }
+      setServerOrder({ ...result, id: result.orderNumber });
+    } catch {
+      setFallbackOrder(order);
+      setErrorMessage("Koneksi atau database sedang bermasalah. Pesanan belum tercatat; silakan konfirmasi ke kasir melalui WhatsApp.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function startNewOrder() {
+    setServerOrder(null);
+    setFallbackOrder(null);
+    setErrorMessage("");
+    onClearOrder();
+  }
 
   return (
     <div className="fixed inset-0 z-[70] bg-black/45" onClick={onClose}>
@@ -59,11 +118,35 @@ function Cart({
           <button onClick={onClose} className="rounded-full p-2 text-2xl text-stone-500 hover:bg-stone-100" aria-label="Tutup keranjang">×</button>
         </div>
         <div className="flex-1 overflow-y-auto p-5">
-          {items.length === 0 ? (
+          {serverOrder ? (
+            <section className="space-y-4 text-center">
+              <p className="text-sm font-black tracking-wide text-[#8136be]">PESANAN TERCATAT</p>
+              <h3 className="text-2xl font-black text-[#37251f]">{serverOrder.orderNumber}</h3>
+              <p className="text-sm text-stone-600">Status: MENUNGGU_PEMBAYARAN. Bayar dengan QRIS statis lalu kirim bukti ke WhatsApp kedai.</p>
+              {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan sudah tercatat, tetapi notifikasi kedai belum terkirim. Silakan konfirmasi pesanan melalui WhatsApp.</p>}
+              <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
+              {serverOrder.manualQrisUrl ? (
+                <img src={serverOrder.manualQrisUrl} alt="QRIS Kedai KotaKu" onError={(event) => { event.currentTarget.hidden = true; }} className="mx-auto max-h-80 max-w-full rounded-xl border border-stone-200 object-contain" />
+              ) : (
+                <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">QRIS belum diatur. Hubungi kedai melalui WhatsApp untuk meminta kode pembayaran.</p>
+              )}
+              <a href={createWhatsAppUrl(settings.whatsapp, serverOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 font-bold text-white">Kirim bukti / konfirmasi lewat WhatsApp</a>
+              <button onClick={startNewOrder} className="w-full rounded-xl border border-stone-300 py-3 font-bold">Pesan lagi</button>
+            </section>
+          ) : fallbackOrder ? (
+            <section className="space-y-4">
+              <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{errorMessage}</p>
+              <p className="text-sm text-stone-600">Keranjang ini belum tersimpan di sistem. Total yang tercantum hanya perkiraan dan perlu dikonfirmasi kasir.</p>
+              <a href={createWhatsAppUrl(settings.whatsapp, fallbackOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 text-center font-bold text-white">Lanjutkan lewat WhatsApp utama</a>
+              <a href={createWhatsAppUrl(settings.whatsappBackup, fallbackOrder)} target="_blank" rel="noreferrer" className="block rounded-xl border border-[#8136be] py-3 text-center font-bold text-[#8136be]">Gunakan WhatsApp cadangan</a>
+              <button onClick={() => { setFallbackOrder(null); setErrorMessage(""); }} className="w-full rounded-xl py-2 text-sm font-bold text-stone-500">Kembali ke keranjang</button>
+            </section>
+          ) : items.length === 0 ? (
             <div className="grid h-full place-items-center text-center text-stone-500"><p className="font-bold">Keranjangmu masih kosong.</p></div>
           ) : (
             <div className="space-y-4">
               <div className="grid gap-3 rounded-xl border border-pink-100 bg-[#fff7fb] p-4">
+                <input aria-hidden="true" tabIndex="-1" autoComplete="off" name="website" value={website} onChange={(event) => setWebsite(event.target.value)} className="absolute -left-[10000px] h-px w-px" />
                 <label className="text-xs font-black tracking-wide text-[#8136be]">
                   NAMA PEMESAN
                   <input value={customerName} onChange={(event) => onCustomerNameChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" placeholder="Masukkan nama kamu" />
@@ -131,16 +214,16 @@ function Cart({
             </div>
           )}
         </div>
-        {items.length > 0 && (
+        {items.length > 0 && !serverOrder && !fallbackOrder && (
           <div className="border-t border-stone-200 bg-white p-5">
             <div className="space-y-1 text-sm">
               <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Subtotal</span><span className="font-bold">Rp {subtotal.toLocaleString("id-ID")}</span></div>
               {serviceMode === "antar" && <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Ongkir</span><span className="font-bold">{deliveryLocation ? `Rp ${shippingFee.toLocaleString("id-ID")}` : "Belum dipilih"}</span></div>}
             </div>
             <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="font-bold text-stone-600">Total pesanan</span><span className="text-xl font-black text-[#37251f]">Rp {total.toLocaleString("id-ID")}</span></div>
-            <p className="mt-3 text-sm text-stone-600">Pilih nomor WhatsApp untuk mengirim pesanan. Keranjang tetap tersedia jika nomor utama tidak merespons; pilih nomor cadangan.</p>
-            <a aria-disabled={!canSend} href={canSend ? createWhatsAppUrl(settings.whatsapp, order) : undefined} target="_blank" rel="noreferrer" className={`mt-3 block w-full rounded-xl py-3 text-center font-bold text-white ${canSend ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>Kirim via WhatsApp utama</a>
-            <a aria-disabled={!canSend} href={canSend ? createWhatsAppUrl(settings.whatsappBackup, order) : undefined} target="_blank" rel="noreferrer" className={`mt-2 block w-full rounded-xl border border-[#8136be] py-3 text-center font-bold text-[#8136be] ${canSend ? "hover:bg-purple-50" : "cursor-not-allowed border-stone-300 text-stone-400"}`}>Gunakan WhatsApp cadangan</a>
+            {errorMessage && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{errorMessage}</p>}
+            <button disabled={!canSend || submitting} onClick={submitOrder} className={`mt-3 w-full rounded-xl py-3 text-center font-bold text-white ${canSend && !submitting ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>{submitting ? "Mengirim pesanan..." : "Buat pesanan dan bayar QRIS"}</button>
+            <p className="mt-2 text-xs text-stone-500">Jika layanan online tidak tersedia, kami akan menyiapkan pesan WhatsApp. Pesanan WhatsApp tidak tercatat otomatis.</p>
             <button onClick={onClearOrder} className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-stone-500 hover:bg-stone-100">Selesai, kosongkan keranjang</button>
           </div>
         )}
