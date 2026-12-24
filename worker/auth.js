@@ -1,5 +1,7 @@
 const sessionCookieName = "kk_admin_session";
 const sessionLifetimeSeconds = 12 * 60 * 60;
+const passwordIterations = 310_000;
+const reservedOperatorUsername = "operasional";
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -28,13 +30,106 @@ async function constantTimeEqual(left, right) {
   return difference === 0;
 }
 
-function configured(env) {
+function sessionSecretConfigured(env) {
+  return typeof env.ADMIN_SESSION_SECRET === "string" && env.ADMIN_SESSION_SECRET.length >= 32;
+}
+
+function bootstrapCredentialsConfigured(env) {
   return typeof env.ADMIN_USERNAME === "string"
     && env.ADMIN_USERNAME.trim().length > 0
+    && env.ADMIN_USERNAME.trim().length <= 100
+    && env.ADMIN_USERNAME.trim().toLowerCase() !== reservedOperatorUsername
     && typeof env.ADMIN_PASSWORD === "string"
     && env.ADMIN_PASSWORD.length >= 16
-    && typeof env.ADMIN_SESSION_SECRET === "string"
-    && env.ADMIN_SESSION_SECRET.length >= 32;
+    && env.ADMIN_PASSWORD.length <= 200
+    && env.ADMIN_SESSION_SECRET !== env.ADMIN_PASSWORD;
+}
+
+function passwordIsValid(password) {
+  return typeof password === "string" && password.length >= 16 && password.length <= 200;
+}
+
+function requireSessionSecret(env) {
+  if (!sessionSecretConfigured(env)) {
+    const error = new Error("Login admin belum dikonfigurasi dengan aman.");
+    error.status = 503;
+    throw error;
+  }
+}
+
+async function passwordHash(password, salt) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits({
+    name: "PBKDF2",
+    salt,
+    iterations: passwordIterations,
+    hash: "SHA-256",
+  }, key, 256);
+  return new Uint8Array(bits);
+}
+
+export async function createPasswordRecord(password) {
+  if (!passwordIsValid(password)) {
+    const error = new Error("Kata sandi harus terdiri dari 16 sampai 200 karakter.");
+    error.status = 400;
+    throw error;
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await passwordHash(password, salt);
+  return { salt: encodeBase64Url(salt), hash: encodeBase64Url(hash) };
+}
+
+async function verifyPassword(password, salt, hash) {
+  let saltBytes;
+  try {
+    saltBytes = decodeBase64Url(salt);
+  } catch {
+    return false;
+  }
+  if (saltBytes.length !== 16) return false;
+  const candidate = encodeBase64Url(await passwordHash(password, saltBytes));
+  return constantTimeEqual(candidate, hash);
+}
+
+function authNotInitialized() {
+  const error = new Error("Login admin belum dikonfigurasi dengan aman.");
+  error.status = 503;
+  return error;
+}
+
+async function bootstrapOwner(db, username, password, env) {
+  const state = await db.prepare("SELECT id FROM admin_auth_state WHERE id = 1").first();
+  if (state) return;
+  if (!bootstrapCredentialsConfigured(env)) throw authNotInitialized();
+  if (
+    username !== env.ADMIN_USERNAME.trim()
+    || !await constantTimeEqual(password, env.ADMIN_PASSWORD)
+  ) return;
+
+  const record = await createPasswordRecord(env.ADMIN_PASSWORD);
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare(`
+      INSERT INTO admin_accounts (
+        username, role, password_salt, password_hash, session_version, enabled, created_at, updated_at
+      )
+      SELECT ?, 'owner', ?, ?, 0, 1, ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM admin_auth_state WHERE id = 1)
+        AND NOT EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'owner')
+      ON CONFLICT(role) DO NOTHING
+    `).bind(env.ADMIN_USERNAME.trim(), record.salt, record.hash, now, now),
+    db.prepare(`
+      INSERT INTO admin_auth_state (id, initialized_at)
+      SELECT 1, ? WHERE EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'owner')
+      ON CONFLICT(id) DO NOTHING
+    `).bind(now),
+  ]);
 }
 
 function cookieOptions(request, maxAge) {
@@ -42,27 +137,29 @@ function cookieOptions(request, maxAge) {
   return `HttpOnly; SameSite=Strict; Path=/api/admin; Max-Age=${maxAge}${secure}`;
 }
 
-export async function verifyAdminCredentials(username, password, env) {
-  if (!configured(env)) {
-    const error = new Error("Login admin belum dikonfigurasi dengan aman.");
-    error.status = 503;
-    throw error;
-  }
-  const [validUsername, validPassword] = await Promise.all([
-    constantTimeEqual(username, env.ADMIN_USERNAME.trim()),
-    constantTimeEqual(password, env.ADMIN_PASSWORD),
-  ]);
-  return validUsername && validPassword;
+export async function verifyAdminCredentials(db, username, password, env, expectedRole = null) {
+  requireSessionSecret(env);
+  if (typeof username !== "string" || username.length > 100 || !passwordIsValid(password)) return null;
+
+  await bootstrapOwner(db, username, password, env);
+  const account = await db.prepare(`
+    SELECT username, role, password_salt, password_hash, session_version, enabled
+    FROM admin_accounts WHERE username = ?
+  `).bind(username).first();
+  if (!account || account.enabled !== 1 || (expectedRole && account.role !== expectedRole)) return null;
+  if (!await verifyPassword(password, account.password_salt, account.password_hash)) return null;
+  return {
+    username: account.username,
+    role: account.role,
+    sessionVersion: account.session_version,
+  };
 }
 
-export async function createAdminSessionCookie(username, request, env) {
-  if (!configured(env)) {
-    const error = new Error("Login admin belum dikonfigurasi dengan aman.");
-    error.status = 503;
-    throw error;
-  }
+export async function createAdminSessionCookie(identity, request, env) {
+  requireSessionSecret(env);
   const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify({
-    username,
+    username: identity.username,
+    sessionVersion: identity.sessionVersion,
     expiresAt: Math.floor(Date.now() / 1000) + sessionLifetimeSeconds,
   })));
   const key = await crypto.subtle.importKey(
@@ -87,8 +184,8 @@ function getSessionToken(request) {
   return entry?.slice(sessionCookieName.length + 1) || "";
 }
 
-async function getAdminIdentity(request, env) {
-  if (!configured(env)) return null;
+async function getAdminIdentity(request, env, db) {
+  requireSessionSecret(env);
   const [payload, signature, extra] = getSessionToken(request).split(".");
   if (!payload || !signature || extra) return null;
   let claims;
@@ -101,11 +198,12 @@ async function getAdminIdentity(request, env) {
   }
   if (
     typeof claims.username !== "string"
-    || claims.username !== env.ADMIN_USERNAME.trim()
+    || !Number.isInteger(claims.sessionVersion)
     || !Number.isInteger(claims.expiresAt)
     || claims.expiresAt <= Math.floor(Date.now() / 1000)
   ) return null;
 
+  let valid;
   try {
     const key = await crypto.subtle.importKey(
       "raw",
@@ -114,23 +212,36 @@ async function getAdminIdentity(request, env) {
       false,
       ["verify"],
     );
-    const valid = await crypto.subtle.verify(
+    valid = await crypto.subtle.verify(
       "HMAC",
       key,
       signatureBytes,
       new TextEncoder().encode(payload),
     );
-    return valid ? { username: claims.username } : null;
   } catch {
     return null;
   }
+  if (!valid) return null;
+  const account = await db.prepare(`
+    SELECT username, role, session_version, enabled
+    FROM admin_accounts WHERE username = ?
+  `).bind(claims.username).first();
+  if (
+    !account
+    || account.enabled !== 1
+    || account.session_version !== claims.sessionVersion
+    || !["owner", "operator"].includes(account.role)
+  ) return null;
+  return {
+    username: account.username,
+    role: account.role,
+    sessionVersion: account.session_version,
+  };
 }
 
-export async function requireAdmin(request, env) {
-  if (!configured(env)) {
-    return { response: json({ error: "Login admin belum dikonfigurasi dengan aman." }, 503) };
-  }
-  const identity = await getAdminIdentity(request, env);
+export async function requireAdmin(request, env, db) {
+  requireSessionSecret(env);
+  const identity = await getAdminIdentity(request, env, db);
   if (!identity) return { response: json({ error: "Silakan login untuk membuka dashboard admin." }, 401) };
   return { identity };
 }

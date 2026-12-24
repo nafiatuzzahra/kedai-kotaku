@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 const tabs = ["Pesanan", "Menu", "Pengaturan"];
 const formatRupiah = (value) => `Rp ${Number(value).toLocaleString("id-ID")}`;
@@ -8,7 +8,20 @@ async function api(path, options = {}) {
     ...options,
     headers: { "content-type": "application/json", ...options.headers },
   });
-  const result = await response.json();
+  const text = await response.text();
+  if (!text.trim()) {
+    const error = new Error(`Server mengirim respons kosong (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  let result;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    const error = new Error(`Server mengirim respons non-JSON (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
   if (!response.ok) {
     const error = new Error(result.error || "Permintaan gagal.");
     error.status = response.status;
@@ -20,6 +33,11 @@ async function api(path, options = {}) {
 function Admin() {
   const [activeTab, setActiveTab] = useState("Pesanan");
   const [orders, setOrders] = useState([]);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("all");
+  const [identity, setIdentity] = useState(null);
+  const [loginRole, setLoginRole] = useState("");
+  const [operatorConfigured, setOperatorConfigured] = useState(false);
   const [menu, setMenu] = useState([]);
   const [store, setStore] = useState(null);
   const [telegram, setTelegram] = useState(null);
@@ -30,17 +48,38 @@ function Admin() {
   const [authRequired, setAuthRequired] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
 
+  const visibleOrders = useMemo(() => {
+    const searchTerm = orderSearch.trim().toLocaleLowerCase("id-ID");
+    return orders
+      .filter((order) => orderStatusFilter === "all" || order.status === orderStatusFilter)
+      .filter((order) => !searchTerm || [
+        order.orderNumber,
+        order.customerName,
+        order.customerPhone,
+      ].some((value) => String(value).toLocaleLowerCase("id-ID").includes(searchTerm)))
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+  }, [orders, orderSearch, orderStatusFilter]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [nextOrders, nextMenu, nextStore, nextSummary, nextTelegram] = await Promise.all([
-        api("/api/admin/orders"),
-        api("/api/admin/menu"),
-        api("/api/admin/settings"),
-        api("/api/admin/summary/today"),
-        api("/api/admin/telegram/roles"),
-      ]);
+      const nextIdentity = await api("/api/admin/session");
+      const nextOrders = await api("/api/admin/orders");
+      let nextMenu = [];
+      let nextStore = null;
+      let nextSummary = null;
+      let nextTelegram = null;
+      if (nextIdentity.role === "owner") {
+        [nextMenu, nextStore, nextSummary, nextTelegram] = await Promise.all([
+          api("/api/admin/menu"),
+          api("/api/admin/settings"),
+          api("/api/admin/summary/today"),
+          api("/api/admin/telegram/roles"),
+        ]);
+      }
+      setIdentity(nextIdentity);
+      setOperatorConfigured(nextIdentity.operatorConfigured);
       setOrders(nextOrders);
       setMenu(nextMenu);
       setStore(nextStore);
@@ -77,6 +116,7 @@ function Admin() {
         body: JSON.stringify({
           username: formData.get("username"),
           password: formData.get("password"),
+          expectedRole: loginRole || undefined,
         }),
       });
       await loadData();
@@ -91,15 +131,75 @@ function Admin() {
     try {
       await api("/api/admin/logout", { method: "POST", body: "{}" });
       setAuthRequired(true);
+      setIdentity(null);
       setOrders([]);
       setMenu([]);
       setStore(null);
       setSummary(null);
       setTelegram(null);
+      setOperatorConfigured(false);
+      setLoginRole("");
       setNotice("");
       setError("");
     } catch (logoutError) {
       setError(logoutError.message);
+    }
+  }
+
+  async function switchToOwnerLogin() {
+    try {
+      await api("/api/admin/logout", { method: "POST", body: "{}" });
+      setIdentity(null);
+      setOrders([]);
+      setMenu([]);
+      setStore(null);
+      setSummary(null);
+      setTelegram(null);
+      setOperatorConfigured(false);
+      setLoginRole("owner");
+      setAuthRequired(true);
+      setNotice("");
+      setError("");
+    } catch (logoutError) {
+      setError(logoutError.message);
+    }
+  }
+
+  async function changeOwnerPassword(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    try {
+      await api("/api/admin/password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: formData.get("currentPassword"),
+          newPassword: formData.get("newPassword"),
+        }),
+      });
+      form.reset();
+      setNotice("Kata sandi Owner berhasil diubah.");
+      setError("");
+    } catch (passwordError) {
+      setError(passwordError.message);
+    }
+  }
+
+  async function saveOperatorPassword(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    try {
+      await api("/api/admin/operator/password", {
+        method: "PUT",
+        body: JSON.stringify({ newPassword: formData.get("newPassword") }),
+      });
+      form.reset();
+      setOperatorConfigured(true);
+      setNotice("Password akun Operasional berhasil disimpan.");
+      setError("");
+    } catch (passwordError) {
+      setError(passwordError.message);
     }
   }
 
@@ -194,8 +294,16 @@ function Admin() {
         <form onSubmit={login} className="w-full max-w-sm space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
           <div>
             <a href="/" className="text-sm font-bold text-[#8136be]">← Kembali ke website</a>
-            <h1 className="mt-4 text-2xl font-black text-[#37251f]">Login admin</h1>
-            <p className="mt-1 text-sm text-stone-600">Masukkan kredensial admin untuk membuka dashboard.</p>
+            <h1 className="mt-4 text-2xl font-black text-[#37251f]">
+              {loginRole === "owner" ? "Login Owner" : loginRole === "operator" ? "Login Operasional" : "Login dashboard"}
+            </h1>
+            <p className="mt-1 text-sm text-stone-600">
+              {loginRole === "owner"
+                ? "Masukkan akun Owner untuk membuka laporan dan pengaturan."
+                : loginRole === "operator"
+                  ? "Masukkan akun Operasional untuk mengelola pesanan."
+                  : "Masuk dengan akun Owner atau Operasional."}
+            </p>
           </div>
           {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{error}</p>}
           <label className="block text-sm font-bold">
@@ -209,6 +317,11 @@ function Admin() {
           <button disabled={loggingIn} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white disabled:opacity-60">
             {loggingIn ? "Memeriksa..." : "Masuk"}
           </button>
+          {loginRole && (
+            <button type="button" onClick={() => setLoginRole("")} className="w-full text-sm font-bold text-[#8136be]">
+              Pilih login lain
+            </button>
+          )}
         </form>
       </main>
     );
@@ -224,6 +337,11 @@ function Admin() {
             <p className="mt-1 text-sm text-stone-600">Sesi login admin aman dan berakhir otomatis setelah 12 jam.</p>
           </div>
           <div className="flex gap-2">
+            {identity?.role === "operator" && (
+              <button onClick={switchToOwnerLogin} className="rounded-xl border border-stone-300 bg-white px-4 py-2 font-bold">
+                Omzet Owner
+              </button>
+            )}
             <button onClick={loadData} className="rounded-xl border border-stone-300 bg-white px-4 py-2 font-bold">Muat ulang</button>
             <button onClick={logout} className="rounded-xl border border-red-200 bg-white px-4 py-2 font-bold text-red-700">Keluar</button>
           </div>
@@ -232,7 +350,7 @@ function Admin() {
         {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-800">{error}</p>}
         {notice && <p role="status" className="mt-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-bold text-green-800">{notice}</p>}
 
-        {summary && (
+        {identity?.role === "owner" && summary && (
           <section className="mt-6 grid gap-4 sm:grid-cols-3" aria-label="Ringkasan hari ini">
             <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
               <p className="text-sm font-bold text-stone-500">Pesanan hari ini · {summary.date}</p>
@@ -250,7 +368,7 @@ function Admin() {
         )}
 
         <nav className="mt-7 flex gap-2 overflow-x-auto border-b border-stone-200" aria-label="Menu admin">
-          {tabs.map((tab) => (
+          {(identity?.role === "owner" ? tabs : ["Pesanan"]).map((tab) => (
             <button key={tab} onClick={() => setActiveTab(tab)} className={`border-b-2 px-4 py-3 font-bold ${activeTab === tab ? "border-[#e7007d] text-[#e7007d]" : "border-transparent text-stone-500"}`}>
               {tab}
             </button>
@@ -261,8 +379,35 @@ function Admin() {
           <>
             {activeTab === "Pesanan" && (
               <section className="mt-6 space-y-4">
+                <div className="grid gap-3 rounded-xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:grid-cols-[1fr_auto]">
+                  <label className="block text-sm font-bold">
+                    Cari pesanan
+                    <input
+                      type="search"
+                      value={orderSearch}
+                      onChange={(event) => setOrderSearch(event.target.value)}
+                      placeholder="Nomor pesanan, nama, atau telepon"
+                      className="mt-1 w-full rounded-lg border border-stone-300 p-3 font-normal"
+                    />
+                  </label>
+                  <label className="block text-sm font-bold">
+                    Filter status
+                    <select
+                      value={orderStatusFilter}
+                      onChange={(event) => setOrderStatusFilter(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white p-3 sm:min-w-52"
+                    >
+                      <option value="all">Semua status</option>
+                      <option value="MENUNGGU_PEMBAYARAN">Menunggu pembayaran</option>
+                      <option value="LUNAS">Lunas</option>
+                      <option value="SELESAI">Selesai</option>
+                      <option value="BATAL">Batal</option>
+                    </select>
+                  </label>
+                </div>
                 {!orders.length && <p className="rounded-xl bg-white p-6 text-center text-stone-500">Belum ada pesanan tersimpan.</p>}
-                {orders.map((order) => {
+                {orders.length > 0 && !visibleOrders.length && <p className="rounded-xl bg-white p-6 text-center text-stone-500">Tidak ada pesanan yang cocok dengan pencarian atau filter.</p>}
+                {visibleOrders.map((order) => {
                   const availableStatuses = {
                     MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"],
                     LUNAS: ["SELESAI"],
@@ -289,7 +434,9 @@ function Admin() {
                           </li>
                         ))}
                       </ul>
-                      <p className="mt-3 text-right text-sm text-stone-500">Termasuk biaya layanan {formatRupiah(order.platformFee || 500)}</p>
+                      {identity?.role === "owner" && (
+                        <p className="mt-3 text-right text-sm text-stone-500">Termasuk biaya layanan {formatRupiah(order.platformFee || 500)}</p>
+                      )}
                       <p className="mt-1 text-right text-lg font-black">{formatRupiah(order.total)}</p>
                       {availableStatuses.length > 0 && (
                         <div className="mt-3 flex flex-wrap justify-end gap-2">
@@ -333,6 +480,42 @@ function Admin() {
 
             {activeTab === "Pengaturan" && (
               <section className="mt-6 grid max-w-3xl gap-5">
+                <form onSubmit={changeOwnerPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+                  <div>
+                    <h2 className="text-xl font-black">Password Owner</h2>
+                    <p className="mt-1 text-sm text-stone-600">Password baru akan mengakhiri sesi lama untuk akun Owner.</p>
+                  </div>
+                  <label className="block text-sm font-bold">
+                    Password saat ini
+                    <input name="currentPassword" type="password" autoComplete="current-password" required maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                  </label>
+                  <label className="block text-sm font-bold">
+                    Password baru (minimal 16 karakter)
+                    <input name="newPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                  </label>
+                  <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Ganti password Owner</button>
+                </form>
+
+                <form onSubmit={saveOperatorPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+                  <div>
+                    <h2 className="text-xl font-black">Akun Operasional bersama</h2>
+                    <p className="mt-1 text-sm text-stone-600">
+                      Username: <b>operasional</b>. Akun ini dapat mengelola pesanan, tetapi tidak dapat melihat ringkasan omzet atau pengaturan Owner.
+                    </p>
+                    <p className="mt-1 text-sm text-amber-800">Karena password dipakai bersama, riwayat tindakan hanya mencatat akun Operasional, bukan nama tiap pegawai.</p>
+                    <p className="mt-1 text-sm text-stone-600">
+                      {operatorConfigured ? "Password sudah disetel. Menggantinya akan mengakhiri sesi Operasional yang sedang aktif." : "Password belum disetel; akun Operasional belum dapat login."}
+                    </p>
+                  </div>
+                  <label className="block text-sm font-bold">
+                    {operatorConfigured ? "Password Operasional baru (minimal 16 karakter)" : "Password Operasional (minimal 16 karakter)"}
+                    <input name="newPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                  </label>
+                  <button className="rounded-lg border border-stone-300 px-5 py-3 font-bold">
+                    {operatorConfigured ? "Ganti password Operasional" : "Aktifkan akun Operasional"}
+                  </button>
+                </form>
+
                 {store && (
                   <form onSubmit={saveStore} className="space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
                     <h2 className="text-xl font-black">Pemesanan</h2>

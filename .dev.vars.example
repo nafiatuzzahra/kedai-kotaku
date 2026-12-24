@@ -1,6 +1,13 @@
+# Kredensial ini hanya untuk membuat akun Owner pertama.
 ADMIN_USERNAME=
 ADMIN_PASSWORD=
+
+# Secret acak minimal 32 karakter; tetap digunakan untuk cookie sesi.
 ADMIN_SESSION_SECRET=
+
+# Secret acak untuk pembatasan pesanan.
 ORDER_RATE_LIMIT_SECRET=generate-a-unique-random-secret
+
+# Isi hanya jika notifikasi Telegram digunakan.
 TELEGRAM_BOT_TOKEN=123456789:replace-with-your-bot-token
 TELEGRAM_WEBHOOK_SECRET=generate-a-random-alphanumeric-secret

@@ -1,6 +1,7 @@
 import settings from "../src/data/Setting.js";
 import {
   clearAdminSessionCookie,
+  createPasswordRecord,
   createAdminSessionCookie,
   json,
   requireAdmin,
@@ -219,15 +220,17 @@ async function loginAdmin(request, db, env) {
     || body.username.length > 100
     || typeof body.password !== "string"
     || body.password.length > 200
+    || (body.expectedRole !== undefined && !["owner", "operator"].includes(body.expectedRole))
   ) {
     return json({ error: "Nama pengguna atau kata sandi salah." }, 401);
   }
-  if (!await verifyAdminCredentials(body.username, body.password, env)) {
+  const identity = await verifyAdminCredentials(db, body.username, body.password, env, body.expectedRole || null);
+  if (!identity) {
     return json({ error: "Nama pengguna atau kata sandi salah." }, 401);
   }
   const response = json({ authenticated: true });
   const headers = new Headers(response.headers);
-  headers.set("set-cookie", await createAdminSessionCookie(env.ADMIN_USERNAME.trim(), request, env));
+  headers.set("set-cookie", await createAdminSessionCookie(identity, request, env));
   return new Response(response.body, { status: response.status, headers });
 }
 
@@ -386,10 +389,10 @@ async function createOrder(request, db, env) {
   }, 201);
 }
 
-async function adminOrders(db) {
+async function adminOrders(db, identity) {
   const rows = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, status,
+      delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, status,
       created_at, updated_at
     FROM orders ORDER BY created_at DESC LIMIT 100
   `).all();
@@ -403,7 +406,7 @@ async function adminOrders(db) {
     items: JSON.parse(row.items_json),
     subtotal: row.subtotal,
     shippingFee: row.shipping_fee,
-    platformFee: row.platform_fee,
+    ...(identity.role === "owner" ? { platformFee: row.platform_fee } : {}),
     total: row.total,
     paymentMode: row.payment_mode,
     status: row.status,
@@ -737,11 +740,95 @@ async function routeApi(request, env) {
       headers.set("set-cookie", clearAdminSessionCookie(request));
       return new Response(response.body, { status: response.status, headers });
     }
-    const access = await requireAdmin(request, env);
+    const access = await requireAdmin(request, env, db);
     if (access.response) return access.response;
     const adminPath = pathname.slice("/api/admin".length);
+    const ownerOnlyPath = [
+      "/summary/today",
+      "/telegram/roles",
+      "/telegram/setup",
+      "/settings",
+      "/menu",
+    ].includes(adminPath)
+      || adminPath.startsWith("/menu/");
+    if (ownerOnlyPath && access.identity.role !== "owner") {
+      return json({ error: "Fitur ini hanya tersedia untuk owner." }, 403);
+    }
 
-    if (adminPath === "/orders" && method === "GET") return adminOrders(db);
+    if (adminPath === "/session" && method === "GET") {
+      const operator = access.identity.role === "owner"
+        ? await db.prepare("SELECT enabled FROM admin_accounts WHERE role = 'operator'").first()
+        : null;
+      return json({
+        username: access.identity.username,
+        role: access.identity.role,
+        operatorConfigured: operator?.enabled === 1,
+      });
+    }
+    if (adminPath === "/password" && method === "POST") {
+      if (access.identity.role !== "owner") {
+        return json({ error: "Fitur ini hanya tersedia untuk owner." }, 403);
+      }
+      const body = await readJson(request, 5_000);
+      const owner = await verifyAdminCredentials(
+        db,
+        access.identity.username,
+        body.currentPassword,
+        env,
+        "owner",
+      );
+      if (!owner) return json({ error: "Kata sandi saat ini salah." }, 401);
+      if (body.newPassword === env.ADMIN_SESSION_SECRET) {
+        return json({ error: "Password harus berbeda dari secret sesi." }, 400);
+      }
+      const record = await createPasswordRecord(body.newPassword);
+      const updatedAt = new Date().toISOString();
+      const result = await db.prepare(`
+        UPDATE admin_accounts
+        SET password_salt = ?, password_hash = ?, session_version = session_version + 1, updated_at = ?
+        WHERE username = ? AND role = 'owner' AND session_version = ?
+      `).bind(
+        record.salt,
+        record.hash,
+        updatedAt,
+        access.identity.username,
+        access.identity.sessionVersion,
+      ).run();
+      if (!result.meta.changes) {
+        return json({ error: "Sesi berubah. Silakan login kembali." }, 401);
+      }
+      const response = json({ changed: true });
+      const headers = new Headers(response.headers);
+      headers.set("set-cookie", await createAdminSessionCookie({
+        ...access.identity,
+        sessionVersion: access.identity.sessionVersion + 1,
+      }, request, env));
+      return new Response(response.body, { status: response.status, headers });
+    }
+    if (adminPath === "/operator/password" && method === "PUT") {
+      if (access.identity.role !== "owner") {
+        return json({ error: "Fitur ini hanya tersedia untuk owner." }, 403);
+      }
+      const body = await readJson(request, 5_000);
+      if (body.newPassword === env.ADMIN_SESSION_SECRET) {
+        return json({ error: "Password harus berbeda dari secret sesi." }, 400);
+      }
+      const record = await createPasswordRecord(body.newPassword);
+      const now = new Date().toISOString();
+      await db.prepare(`
+        INSERT INTO admin_accounts (
+          username, role, password_salt, password_hash, session_version, enabled, created_at, updated_at
+        ) VALUES ('operasional', 'operator', ?, ?, 0, 1, ?, ?)
+        ON CONFLICT(role) DO UPDATE SET
+          password_salt = excluded.password_salt,
+          password_hash = excluded.password_hash,
+          session_version = admin_accounts.session_version + 1,
+          enabled = 1,
+          updated_at = excluded.updated_at
+      `).bind(record.salt, record.hash, now, now).run();
+      return json({ username: "operasional" });
+    }
+    if (adminPath === "/orders" && method === "GET") return adminOrders(db, access.identity);
     if (adminPath === "/orders" && method !== "GET") return json({ error: "Metode tidak diizinkan." }, 405);
     if (adminPath === "/summary/today" && method === "GET") return adminSummary(db);
     if (adminPath === "/telegram/roles" && method === "GET") return getAdminTelegramRoles(db, env);
@@ -750,7 +837,7 @@ async function routeApi(request, env) {
 
     const statusMatch = adminPath.match(/^\/orders\/([^/]+)\/status$/);
     if (statusMatch && method === "POST") {
-      return updateOrderStatus(request, db, env, decodeURIComponent(statusMatch[1]), access.identity.email);
+      return updateOrderStatus(request, db, env, decodeURIComponent(statusMatch[1]), access.identity.username);
     }
 
     if (adminPath === "/menu" && method === "GET") return adminMenu(db);
