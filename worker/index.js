@@ -1,9 +1,14 @@
 import settings from "../src/data/Setting.js";
-import { json, requireAdmin } from "./auth.js";
+import {
+  clearAdminSessionCookie,
+  createAdminSessionCookie,
+  json,
+  requireAdmin,
+  verifyAdminCredentials,
+} from "./auth.js";
 import { calculateOrder, canTransitionOrder, STATUS } from "./domain.js";
 import {
   formatOrderMessages,
-  formatOwnerDailySummary,
   getTelegramEvent,
   parseTelegramAction,
   roleNames,
@@ -15,7 +20,8 @@ const orderLimitPerWindow = 5;
 
 const defaultStoreConfig = {
   ordersOpen: true,
-  manualQrisUrl: "",
+  paymentMode: "manual",
+  manualQrisUrl: "/qris-manual.jpeg",
   minimumDeliveryItems: settings.minimumDeliveryItems,
   deliveryLocations: settings.deliveryLocations,
 };
@@ -31,6 +37,7 @@ function mapOrderRow(row) {
     items: JSON.parse(row.items_json),
     subtotal: row.subtotal,
     shippingFee: row.shipping_fee,
+    platformFee: row.platform_fee,
     total: row.total,
     paymentMode: row.payment_mode,
     status: row.status,
@@ -122,22 +129,7 @@ async function notifyOrderStatus(db, env, orderNumber, status) {
   }
   const order = mapOrderRow(row);
   order.status = status;
-  const destinations = ["admin"];
-  if (status === STATUS.paid) destinations.push("kitchen");
-  let warning = false;
-  for (const role of destinations) {
-    const result = await notifyRole(
-      db,
-      env,
-      role,
-      formatOrderMessages(order, role),
-      role === "kitchen" && status === STATUS.paid
-        ? orderKeyboard("complete", orderNumber, "Tandai Selesai")
-        : undefined,
-    );
-    warning ||= result.warning;
-  }
-  return { warning };
+  return notifyRole(db, env, "admin", formatOrderMessages(order, "admin"));
 }
 
 function secretsMatch(expected, actual) {
@@ -150,29 +142,6 @@ function secretsMatch(expected, actual) {
     difference |= expectedBytes[index] ^ actualBytes[index];
   }
   return difference === 0;
-}
-
-function jakartaDate(date) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).formatToParts(date);
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-async function sendOwnerDailySummary(env, date) {
-  const db = requireDatabase(env);
-  const summary = await db.prepare(`
-    SELECT COUNT(*) AS order_count,
-      SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN 1 ELSE 0 END) AS paid_count,
-      COALESCE(SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN total ELSE 0 END), 0) AS sales_total
-    FROM orders WHERE date(created_at, '+7 hours') = ?
-  `).bind(date).first();
-  const result = await notifyRole(db, env, "owner", [formatOwnerDailySummary({
-    date,
-    orderCount: summary.order_count,
-    paidCount: summary.paid_count,
-    salesTotal: summary.sales_total,
-  })]);
-  if (result.warning) console.error("Owner daily summary was not delivered", { date });
 }
 
 function isApiPath(pathname) {
@@ -201,6 +170,71 @@ async function readJson(request, maxBytes = 20_000) {
   }
 }
 
+async function rateLimitAdminLogin(db, env, request) {
+  if (typeof env.ADMIN_SESSION_SECRET !== "string" || env.ADMIN_SESSION_SECRET.length < 32) {
+    const error = new Error("Login admin belum dikonfigurasi dengan aman.");
+    error.status = 503;
+    throw error;
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.ADMIN_SESSION_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const clientIp = request.headers.get("CF-Connecting-IP") || "local";
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(clientIp)));
+  const ipHash = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const now = Math.floor(Date.now() / 1000);
+  const windowStart = Math.floor(now / 900) * 900;
+  await db.prepare("DELETE FROM admin_login_attempts WHERE window_start < ?").bind(now - 86_400).run();
+  const result = await db.prepare(`
+    INSERT INTO admin_login_attempts (ip_hash, window_start, attempts)
+    VALUES (?, ?, 1)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      attempts = CASE
+        WHEN admin_login_attempts.window_start = excluded.window_start THEN admin_login_attempts.attempts + 1
+        ELSE 1
+      END,
+      window_start = excluded.window_start
+    RETURNING attempts
+  `).bind(ipHash, windowStart).first();
+  if (result.attempts > 10) {
+    const error = new Error("Terlalu banyak percobaan login. Tunggu beberapa menit sebelum mencoba lagi.");
+    error.status = 429;
+    throw error;
+  }
+}
+
+async function loginAdmin(request, db, env) {
+  const origin = request.headers.get("origin");
+  if (origin !== new URL(request.url).origin) {
+    return json({ error: "Asal permintaan tidak diizinkan." }, 403);
+  }
+  await rateLimitAdminLogin(db, env, request);
+  const body = await readJson(request, 2_000);
+  if (
+    typeof body.username !== "string"
+    || body.username.length > 100
+    || typeof body.password !== "string"
+    || body.password.length > 200
+  ) {
+    return json({ error: "Nama pengguna atau kata sandi salah." }, 401);
+  }
+  if (!await verifyAdminCredentials(body.username, body.password, env)) {
+    return json({ error: "Nama pengguna atau kata sandi salah." }, 401);
+  }
+  const response = json({ authenticated: true });
+  const headers = new Headers(response.headers);
+  headers.set("set-cookie", await createAdminSessionCookie(env.ADMIN_USERNAME.trim(), request, env));
+  return new Response(response.body, { status: response.status, headers });
+}
+
+function requireSameOrigin(request, url) {
+  return request.headers.get("origin") === url.origin;
+}
+
 function requireDatabase(env) {
   if (!env.DB) {
     const error = new Error("Layanan pemesanan belum tersedia.");
@@ -227,6 +261,7 @@ async function publicMenu(db) {
   return json({
     items: rows.results.map((row) => ({ ...JSON.parse(row.menu_json), available: row.available === 1 })),
     ordersOpen: config.ordersOpen,
+    paymentMode: config.paymentMode,
     manualQrisUrl: config.manualQrisUrl,
   });
 }
@@ -284,6 +319,11 @@ async function createOrder(request, db, env) {
     error.status = 409;
     throw error;
   }
+  if (config.paymentMode === "automatic") {
+    const error = new Error("Pembayaran QRIS otomatis belum dikonfigurasi.");
+    error.status = 503;
+    throw error;
+  }
   const catalogRows = await db.prepare("SELECT id, menu_json, available FROM menu_items").all();
   const catalog = catalogRows.results.map((row) => ({
     data: JSON.parse(row.menu_json),
@@ -300,9 +340,9 @@ async function createOrder(request, db, env) {
     db.prepare(`
       INSERT INTO orders (
         order_number, customer_name, customer_phone, service_mode, delivery_address,
-        delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, status,
+        delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
     `).bind(
       orderNumber,
       order.customerName,
@@ -313,6 +353,7 @@ async function createOrder(request, db, env) {
       JSON.stringify(order.items),
       order.subtotal,
       order.shippingFee,
+      order.platformFee,
       order.total,
       STATUS.pending,
       now,
@@ -362,6 +403,7 @@ async function adminOrders(db) {
     items: JSON.parse(row.items_json),
     subtotal: row.subtotal,
     shippingFee: row.shipping_fee,
+    platformFee: row.platform_fee,
     total: row.total,
     paymentMode: row.payment_mode,
     status: row.status,
@@ -374,11 +416,17 @@ async function adminSummary(db) {
   const todayJakarta = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
   const summary = await db.prepare(`
     SELECT COUNT(*) AS order_count,
-      COALESCE(SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN total ELSE 0 END), 0) AS sales_total
+      COALESCE(SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN total ELSE 0 END), 0) AS sales_total,
+      COALESCE(SUM(CASE WHEN status IN ('LUNAS', 'SELESAI') THEN platform_fee ELSE 0 END), 0) AS platform_fee_total
     FROM orders
     WHERE date(created_at, '+7 hours') = ?
   `).bind(todayJakarta).first();
-  return json({ date: todayJakarta, orderCount: summary.order_count, salesTotal: summary.sales_total });
+  return json({
+    date: todayJakarta,
+    orderCount: summary.order_count,
+    salesTotal: summary.sales_total,
+    platformFeeTotal: summary.platform_fee_total,
+  });
 }
 
 async function changeOrderStatus(db, orderNumber, status, actor, allowAlready = false) {
@@ -474,7 +522,11 @@ async function updateMenuItem(request, db, menuId) {
 
 async function updateStoreSettings(request, db) {
   const body = await readJson(request, 5_000);
-  if (typeof body.ordersOpen !== "boolean" || typeof body.manualQrisUrl !== "string") {
+  if (
+    typeof body.ordersOpen !== "boolean"
+    || typeof body.manualQrisUrl !== "string"
+    || !["manual", "automatic"].includes(body.paymentMode)
+  ) {
     const error = new Error("Pengaturan tidak valid.");
     error.status = 400;
     throw error;
@@ -499,7 +551,12 @@ async function updateStoreSettings(request, db) {
     error.status = 400;
     throw error;
   }
-  const config = { ...defaultStoreConfig, ordersOpen: body.ordersOpen, manualQrisUrl };
+  const config = {
+    ...defaultStoreConfig,
+    ordersOpen: body.ordersOpen,
+    paymentMode: body.paymentMode,
+    manualQrisUrl,
+  };
   await db.prepare(`
     INSERT INTO settings (key, value_json, updated_at) VALUES ('store', ?, ?)
     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
@@ -588,7 +645,7 @@ async function telegramWebhook(request, db, env) {
       await answerTelegramCallback(env, event.callback, "Aksi tidak dikenali.");
       return json({ ok: true });
     }
-    const requiredRole = action.action === "pay" ? "admin" : "kitchen";
+    const requiredRole = "admin";
     const authorization = await db.prepare(`
       SELECT 1 AS allowed FROM telegram_role_chats WHERE chat_id = ? AND role = ?
     `).bind(event.chatId, requiredRole).first();
@@ -657,6 +714,8 @@ async function routeApi(request, env) {
   const method = request.method.toUpperCase();
   const db = requireDatabase(env);
 
+  if (pathname === "/api/admin/login" && method === "POST") return loginAdmin(request, db, env);
+
   if (pathname === "/api/webhooks/telegram" && method === "POST") {
     return telegramWebhook(request, db, env);
   }
@@ -669,6 +728,15 @@ async function routeApi(request, env) {
   }
 
   if (pathname.startsWith("/api/admin/")) {
+    if (method !== "GET" && !requireSameOrigin(request, url)) {
+      return json({ error: "Asal permintaan tidak diizinkan." }, 403);
+    }
+    if (pathname === "/api/admin/logout" && method === "POST") {
+      const response = json({ authenticated: false });
+      const headers = new Headers(response.headers);
+      headers.set("set-cookie", clearAdminSessionCookie(request));
+      return new Response(response.body, { status: response.status, headers });
+    }
     const access = await requireAdmin(request, env);
     if (access.response) return access.response;
     const adminPath = pathname.slice("/api/admin".length);
@@ -710,11 +778,5 @@ export default {
       if (status >= 500) console.error("API request failed", { path: url.pathname, message: error.message });
       return json({ error: status >= 500 ? "Layanan sedang bermasalah. Coba lagi atau gunakan WhatsApp." : error.message }, status);
     }
-  },
-  async scheduled(controller, env, context) {
-    const previousJakartaDate = jakartaDate(new Date(Date.now() - 24 * 60 * 60 * 1000));
-    context.waitUntil(sendOwnerDailySummary(env, previousJakartaDate).catch((error) => {
-      console.error("Owner daily summary job failed", { message: error.message });
-    }));
   },
 };

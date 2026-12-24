@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   formatOrderMessages,
-  formatOwnerDailySummary,
   getTelegramEvent,
   parseTelegramAction,
   validateTelegramRoleIds,
@@ -40,22 +39,16 @@ test("membatasi format tombol dan daftar role Telegram", () => {
   assert.equal(parseTelegramAction("pay:bad/data"), null);
   assert.deepEqual(validateTelegramRoleIds({
     admin: ["123", "123"],
-    kitchen: ["234"],
-    owner: [],
   }), {
     admin: ["123"],
-    kitchen: ["234"],
-    owner: [],
   });
   assert.deepEqual(validateTelegramRoleIds({
     admin: ["-100123"],
-    kitchen: [],
-    owner: [],
   }).admin, ["-100123"]);
-  assert.throws(() => validateTelegramRoleIds({ admin: ["0"], kitchen: [], owner: [] }));
+  assert.throws(() => validateTelegramRoleIds({ admin: ["0"] }));
 });
 
-test("pesan dapur tidak memuat nama, nomor, atau alamat pelanggan", () => {
+test("pesan order hanya mendukung admin", () => {
   const order = {
     orderNumber: "KK-ORDER-123",
     status: "LUNAS",
@@ -68,19 +61,8 @@ test("pesan dapur tidak memuat nama, nomor, atau alamat pelanggan", () => {
     total: 10_000,
   };
   const adminText = formatOrderMessages(order, "admin").join("\n");
-  const kitchenText = formatOrderMessages(order, "kitchen").join("\n");
   assert.match(adminText, /628123456789/);
-  assert.doesNotMatch(kitchenText, /Nama Rahasia|628123456789|Alamat Rahasia/);
-  assert.match(kitchenText, /Mie Jebew/);
-});
-
-test("ringkasan owner hanya berisi agregat penjualan tanpa data pelanggan", () => {
-  const text = formatOwnerDailySummary({
-    date: "2026-12-22",
-    orderCount: 3,
-    paidCount: 2,
-    salesTotal: 45_000,
-  });
-  assert.match(text, /45\.000/);
-  assert.doesNotMatch(text, /628|Nama/);
+  assert.match(adminText, /Mie Jebew/);
+  assert.throws(() => formatOrderMessages(order, "kitchen"));
+  assert.throws(() => formatOrderMessages(order, "owner"));
 });

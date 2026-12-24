@@ -35,7 +35,8 @@ export function createOrder({
   }));
   const subtotal = orderItems.reduce((sum, item) => sum + item.subtotal, 0);
   const fee = serviceMode === "antar" ? Number(shippingFee) : 0;
-  const total = subtotal + fee;
+  const platformFee = 500;
+  const total = subtotal + fee + platformFee;
 
   return {
     id: `KK-${Date.now().toString(36).toUpperCase()}`,
@@ -48,6 +49,7 @@ export function createOrder({
     deliveryLocation: serviceMode === "antar" ? deliveryLocation : "",
     subtotal,
     shippingFee: fee,
+    platformFee,
     total,
   };
 }
@@ -83,7 +85,10 @@ export function createWhatsAppUrl(phone, order) {
     ...(order.shippingFee
       ? [`Ongkir: Rp ${order.shippingFee.toLocaleString("id-ID")}`]
       : []),
+    `Biaya layanan: Rp ${(order.platformFee || 500).toLocaleString("id-ID")}`,
     `Total: Rp ${order.total.toLocaleString("id-ID")}`,
+    "",
+    "Mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.",
   ].join("\n");
 
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;

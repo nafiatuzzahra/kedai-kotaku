@@ -128,7 +128,8 @@ export function calculateOrder(input, catalog, storeConfig) {
     items,
     subtotal,
     shippingFee,
-    total: subtotal + shippingFee,
+    platformFee: 500,
+    total: subtotal + shippingFee + 500,
   };
 }
 

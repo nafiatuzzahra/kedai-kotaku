@@ -1,6 +1,6 @@
-ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
-ACCESS_AUD=your-access-application-audience
-ADMIN_EMAILS=admin@example.com
+ADMIN_USERNAME=
+ADMIN_PASSWORD=
+ADMIN_SESSION_SECRET=
 ORDER_RATE_LIMIT_SECRET=generate-a-unique-random-secret
 TELEGRAM_BOT_TOKEN=123456789:replace-with-your-bot-token
 TELEGRAM_WEBHOOK_SECRET=generate-a-random-alphanumeric-secret

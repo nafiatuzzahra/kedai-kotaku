@@ -1,4 +1,4 @@
-const roleNames = Object.freeze(["admin", "kitchen", "owner"]);
+const roleNames = Object.freeze(["admin"]);
 const messageLimit = 3_500;
 const chatIdPattern = /^(?:[1-9]\d{0,19}|-[1-9]\d{0,18})$/;
 
@@ -18,16 +18,14 @@ export function getTelegramEvent(update) {
 }
 
 export function formatOrderMessages(order, audience, status = order.status) {
-  if (!["admin", "kitchen"].includes(audience)) throw new Error("Peran notifikasi tidak valid.");
+  if (audience !== "admin") throw new Error("Peran notifikasi tidak valid.");
   const header = [
     `Pesanan ${order.orderNumber}`,
     `Status: ${status}`,
     `Layanan: ${order.serviceMode === "antar" ? `Antar · ${order.deliveryLocation}` : order.serviceMode}`,
   ];
-  if (audience === "admin") {
-    header.push(`Pemesan: ${order.customerName}`, `WhatsApp: ${order.customerPhone}`);
-    if (order.deliveryAddress) header.push(`Alamat: ${order.deliveryAddress}`);
-  }
+  header.push(`Pemesan: ${order.customerName}`, `WhatsApp: ${order.customerPhone}`);
+  if (order.deliveryAddress) header.push(`Alamat: ${order.deliveryAddress}`);
   header.push("", "Rincian:");
 
   const itemLines = order.items.map((item) => {
@@ -74,15 +72,6 @@ export function validateTelegramRoleIds(input) {
     roles[role] = [...new Set(normalized)];
   }
   return roles;
-}
-
-export function formatOwnerDailySummary(summary) {
-  return [
-    `Ringkasan Kedai KotaKu · ${summary.date} (WIB)`,
-    `Jumlah pesanan: ${summary.orderCount}`,
-    `Pesanan dibayar: ${summary.paidCount}`,
-    `Total penjualan terbayar: Rp ${Number(summary.salesTotal).toLocaleString("id-ID")}`,
-  ].join("\n");
 }
 
 export { roleNames };

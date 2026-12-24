@@ -46,7 +46,8 @@ test("menghitung harga dari katalog server dan menyimpan opsi sebagai snapshot",
   assert.equal(order.customerPhone, "628123456789");
   assert.equal(order.items[0].unitPrice, 11_000);
   assert.equal(order.subtotal, 22_000);
-  assert.equal(order.total, 22_000);
+  assert.equal(order.platformFee, 500);
+  assert.equal(order.total, 22_500);
   assert.equal(order.items[0].options[0].label, "Boba");
 });
 
@@ -84,7 +85,8 @@ test("memeriksa syarat layanan antar dan lokasi dari konfigurasi server", () => 
   };
   const order = calculateOrder(input, catalog, storeConfig);
   assert.equal(order.shippingFee, 5_000);
-  assert.equal(order.total, 38_000);
+  assert.equal(order.platformFee, 500);
+  assert.equal(order.total, 38_500);
   assert.throws(
     () => calculateOrder({ ...input, items: [{ ...input.items[0], quantity: 2 }] }, catalog, storeConfig),
     (error) => error.status === 400,

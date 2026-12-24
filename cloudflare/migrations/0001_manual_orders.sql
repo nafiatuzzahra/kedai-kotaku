@@ -50,4 +50,4 @@ CREATE TABLE IF NOT EXISTS order_rate_limits (
 );
 
 INSERT OR IGNORE INTO settings (key, value_json, updated_at)
-VALUES ('store', '{"ordersOpen":true,"manualQrisUrl":""}', datetime('now'));
+VALUES ('store', '{"ordersOpen":true,"manualQrisUrl":"/qris-manual.jpeg"}', datetime('now'));

@@ -54,7 +54,7 @@ function Cart({
   const [website, setWebsite] = useState("");
   if (!open) return null;
   const subtotal = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
-  const total = subtotal + shippingFee;
+  const total = subtotal + shippingFee + 500;
 
   async function submitOrder() {
     if (!canSend || !order || submitting) return;
@@ -122,14 +122,17 @@ function Cart({
             <section className="space-y-4 text-center">
               <p className="text-sm font-black tracking-wide text-[#8136be]">PESANAN TERCATAT</p>
               <h3 className="text-2xl font-black text-[#37251f]">{serverOrder.orderNumber}</h3>
-              <p className="text-sm text-stone-600">Status: MENUNGGU_PEMBAYARAN. Bayar dengan QRIS statis lalu kirim bukti ke WhatsApp kedai.</p>
-              {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan sudah tercatat, tetapi notifikasi kedai belum terkirim. Silakan konfirmasi pesanan melalui WhatsApp.</p>}
+              <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">Pesanan dibuat dan menunggu pembayaran.</p>
+              {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan sudah tercatat. Mohon kirim bukti pembayaran dan konfirmasi pesanan kepada kedai melalui WhatsApp agar pesanan segera diproses.</p>}
               <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
               {serverOrder.manualQrisUrl ? (
-                <img src={serverOrder.manualQrisUrl} alt="QRIS Kedai KotaKu" onError={(event) => { event.currentTarget.hidden = true; }} className="mx-auto max-h-80 max-w-full rounded-xl border border-stone-200 object-contain" />
+                <figure className="rounded-xl border border-stone-200 bg-white p-3">
+                  <img src={serverOrder.manualQrisUrl} alt="QRIS Kedai KotaKu" onError={(event) => { event.currentTarget.hidden = true; }} className="mx-auto max-h-80 max-w-full rounded-lg object-contain" />
+                </figure>
               ) : (
                 <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">QRIS belum diatur. Hubungi kedai melalui WhatsApp untuk meminta kode pembayaran.</p>
               )}
+              <p className="rounded-xl bg-purple-50 p-3 text-sm font-semibold text-[#8136be]">Setelah membayar melalui QRIS, mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.</p>
               <a href={createWhatsAppUrl(settings.whatsapp, serverOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 font-bold text-white">Kirim bukti / konfirmasi lewat WhatsApp</a>
               <button onClick={startNewOrder} className="w-full rounded-xl border border-stone-300 py-3 font-bold">Pesan lagi</button>
             </section>
@@ -137,6 +140,10 @@ function Cart({
             <section className="space-y-4">
               <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{errorMessage}</p>
               <p className="text-sm text-stone-600">Keranjang ini belum tersimpan di sistem. Total yang tercantum hanya perkiraan dan perlu dikonfirmasi kasir.</p>
+              <figure className="rounded-xl border border-stone-200 bg-white p-3 text-center">
+                <img src="/qris-manual.jpeg" alt="QRIS Kedai KotaKu" className="mx-auto max-h-80 max-w-full rounded-lg object-contain" />
+              </figure>
+              <p className="rounded-xl bg-purple-50 p-3 text-sm font-semibold text-[#8136be]">Setelah membayar melalui QRIS, mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.</p>
               <a href={createWhatsAppUrl(settings.whatsapp, fallbackOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 text-center font-bold text-white">Lanjutkan lewat WhatsApp utama</a>
               <a href={createWhatsAppUrl(settings.whatsappBackup, fallbackOrder)} target="_blank" rel="noreferrer" className="block rounded-xl border border-[#8136be] py-3 text-center font-bold text-[#8136be]">Gunakan WhatsApp cadangan</a>
               <button onClick={() => { setFallbackOrder(null); setErrorMessage(""); }} className="w-full rounded-xl py-2 text-sm font-bold text-stone-500">Kembali ke keranjang</button>
@@ -219,6 +226,7 @@ function Cart({
             <div className="space-y-1 text-sm">
               <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Subtotal</span><span className="font-bold">Rp {subtotal.toLocaleString("id-ID")}</span></div>
               {serviceMode === "antar" && <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Ongkir</span><span className="font-bold">{deliveryLocation ? `Rp ${shippingFee.toLocaleString("id-ID")}` : "Belum dipilih"}</span></div>}
+              <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Biaya layanan</span><span className="font-bold">Rp 500</span></div>
             </div>
             <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="font-bold text-stone-600">Total pesanan</span><span className="text-xl font-black text-[#37251f]">Rp {total.toLocaleString("id-ID")}</span></div>
             {errorMessage && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{errorMessage}</p>}

@@ -1,60 +1,117 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Buffer } from "node:buffer";
-import { getAccessIdentity, requireAdmin } from "../worker/auth.js";
+import {
+  createAdminSessionCookie,
+  requireAdmin,
+  verifyAdminCredentials,
+} from "../worker/auth.js";
+import worker from "../worker/index.js";
 
-function base64Url(value) {
-  return Buffer.from(value).toString("base64url");
-}
+const env = {
+  ADMIN_USERNAME: "kedai-admin",
+  ADMIN_PASSWORD: "a-secure-local-password-with-32-chars",
+  ADMIN_SESSION_SECRET: "a-random-secret-with-at-least-thirty-two-characters",
+};
 
-test("memverifikasi signature, issuer, audience, dan masa berlaku Cloudflare Access", async (t) => {
-  const keyPair = await crypto.subtle.generateKey({
-    name: "RSASSA-PKCS1-v1_5",
-    modulusLength: 2048,
-    publicExponent: new Uint8Array([1, 0, 1]),
-    hash: "SHA-256",
-  }, true, ["sign", "verify"]);
-  const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
-  publicJwk.kid = "test-key";
-  publicJwk.alg = "RS256";
-  const header = base64Url(JSON.stringify({ alg: "RS256", kid: publicJwk.kid, typ: "JWT" }));
-  const claims = base64Url(JSON.stringify({
-    iss: "https://kotaku.cloudflareaccess.com",
-    aud: ["admin-app-audience"],
-    email: "ADMIN@example.com",
-    exp: Math.floor(Date.now() / 1000) + 60,
-  }));
-  const content = `${header}.${claims}`;
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    keyPair.privateKey,
-    new TextEncoder().encode(content),
+test("login admin memverifikasi kredensial tanpa membedakan username atau password salah", async () => {
+  assert.equal(await verifyAdminCredentials("kedai-admin", env.ADMIN_PASSWORD, env), true);
+  assert.equal(await verifyAdminCredentials("other-user", env.ADMIN_PASSWORD, env), false);
+  assert.equal(await verifyAdminCredentials("kedai-admin", "wrong-password", env), false);
+  await assert.rejects(
+    verifyAdminCredentials("kedai-admin", "password", { ...env, ADMIN_PASSWORD: "short" }),
+    (error) => error.status === 503,
   );
-  const token = `${content}.${Buffer.from(signature).toString("base64url")}`;
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-  globalThis.fetch = async () => new Response(JSON.stringify({ keys: [publicJwk] }), {
-    headers: { "content-type": "application/json" },
-  });
-  const request = new Request("https://example.test/api/admin/orders", {
-    headers: { "Cf-Access-Jwt-Assertion": token },
-  });
-  const env = {
-    ACCESS_TEAM_DOMAIN: "kotaku.cloudflareaccess.com",
-    ACCESS_AUD: "admin-app-audience",
-  };
+});
 
-  assert.deepEqual(await getAccessIdentity(request, env), { email: "admin@example.com" });
-  const allowedAdmin = await requireAdmin(request, { ...env, ADMIN_EMAILS: "admin@example.com" });
-  assert.equal(allowedAdmin.identity.email, "admin@example.com");
-  const deniedAdmin = await requireAdmin(request, { ...env, ADMIN_EMAILS: "other@example.com" });
-  assert.equal(deniedAdmin.response.status, 403);
+test("cookie sesi admin ditandatangani, berakhir, dan menolak perubahan", async () => {
+  const loginRequest = new Request("https://kedai.test/api/admin/login");
+  const cookie = await createAdminSessionCookie(env.ADMIN_USERNAME, loginRequest, env);
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /SameSite=Strict/);
+  assert.match(cookie, /Secure/);
+  assert.match(cookie, /Path=\/api\/admin/);
 
-  const wrongAudience = {
-    ...env,
-    ACCESS_AUD: "different-app-audience",
+  const cookiePair = cookie.split(";", 1)[0];
+  const authorized = await requireAdmin(new Request("https://kedai.test/api/admin/orders", {
+    headers: { cookie: cookiePair },
+  }), env);
+  assert.deepEqual(authorized.identity, { username: "kedai-admin" });
+
+  const [name, token] = cookiePair.split("=");
+  const [payload, signature] = token.split(".");
+  const tampered = `${name}=${payload}.${`${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`}`;
+  const rejected = await requireAdmin(new Request("https://kedai.test/api/admin/orders", {
+    headers: { cookie: tampered },
+  }), env);
+  assert.equal(rejected.response.status, 401);
+});
+
+test("dashboard API meminta login jika tidak ada sesi admin", async () => {
+  const response = await requireAdmin(
+    new Request("https://kedai.test/api/admin/orders"),
+    env,
+  );
+  assert.equal(response.response.status, 401);
+});
+
+test("endpoint login menerbitkan sesi HttpOnly setelah kredensial valid", async () => {
+  const db = {
+    prepare(query) {
+      return {
+        bind() {
+          return this;
+        },
+        async run() {
+          return { success: true };
+        },
+        async first() {
+          assert.match(query, /RETURNING attempts/);
+          return { attempts: 1 };
+        },
+      };
+    },
   };
-  assert.equal(await getAccessIdentity(request, wrongAudience), null);
+  const response = await worker.fetch(new Request("https://kedai.test/api/admin/login", {
+    method: "POST",
+    headers: {
+      origin: "https://kedai.test",
+      "content-type": "application/json",
+      "CF-Connecting-IP": "192.0.2.10",
+    },
+    body: JSON.stringify({ username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }),
+  }), { ...env, DB: db });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("set-cookie"), /HttpOnly/);
+});
+
+test("endpoint login membatasi percobaan berdasarkan alamat IP", async () => {
+  let attempts = 0;
+  const db = {
+    prepare() {
+      return {
+        bind() {
+          return this;
+        },
+        async run() {
+          return { success: true };
+        },
+        async first() {
+          attempts += 1;
+          return { attempts };
+        },
+      };
+    },
+  };
+  for (let attempt = 1; attempt <= 11; attempt += 1) {
+    const response = await worker.fetch(new Request("https://kedai.test/api/admin/login", {
+      method: "POST",
+      headers: {
+        origin: "https://kedai.test",
+        "content-type": "application/json",
+        "CF-Connecting-IP": "192.0.2.11",
+      },
+      body: JSON.stringify({ username: env.ADMIN_USERNAME, password: "wrong-password" }),
+    }), { ...env, DB: db });
+    assert.equal(response.status, attempt <= 10 ? 401 : 429);
+  }
 });

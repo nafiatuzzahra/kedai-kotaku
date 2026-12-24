@@ -1,90 +1,137 @@
+const sessionCookieName = "kk_admin_session";
+const sessionLifetimeSeconds = 12 * 60 * 60;
+
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 function decodeBase64Url(value) {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const bytes = Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")), (char) => char.charCodeAt(0));
-  return bytes;
+  return Uint8Array.from(
+    atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")),
+    (character) => character.charCodeAt(0),
+  );
 }
 
-function decodeJsonPart(value) {
-  return JSON.parse(new TextDecoder().decode(decodeBase64Url(value)));
+async function digest(value) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
 }
 
-let cachedAccessKeys;
-let cachedAccessKeysUntil = 0;
+async function constantTimeEqual(left, right) {
+  const [leftDigest, rightDigest] = await Promise.all([digest(left), digest(right)]);
+  let difference = 0;
+  for (let index = 0; index < leftDigest.length; index += 1) {
+    difference |= leftDigest[index] ^ rightDigest[index];
+  }
+  return difference === 0;
+}
 
-export async function getAccessIdentity(request, env) {
-  const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim().replace(/^https?:\/\//, "").replace(/\/$/, "");
-  const audience = env.ACCESS_AUD?.trim();
-  const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
-  if (!teamDomain || !audience || !assertion) return null;
+function configured(env) {
+  return typeof env.ADMIN_USERNAME === "string"
+    && env.ADMIN_USERNAME.trim().length > 0
+    && typeof env.ADMIN_PASSWORD === "string"
+    && env.ADMIN_PASSWORD.length >= 16
+    && typeof env.ADMIN_SESSION_SECRET === "string"
+    && env.ADMIN_SESSION_SECRET.length >= 32;
+}
 
-  const parts = assertion.split(".");
-  if (parts.length !== 3) return null;
-  let header;
+function cookieOptions(request, maxAge) {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `HttpOnly; SameSite=Strict; Path=/api/admin; Max-Age=${maxAge}${secure}`;
+}
+
+export async function verifyAdminCredentials(username, password, env) {
+  if (!configured(env)) {
+    const error = new Error("Login admin belum dikonfigurasi dengan aman.");
+    error.status = 503;
+    throw error;
+  }
+  const [validUsername, validPassword] = await Promise.all([
+    constantTimeEqual(username, env.ADMIN_USERNAME.trim()),
+    constantTimeEqual(password, env.ADMIN_PASSWORD),
+  ]);
+  return validUsername && validPassword;
+}
+
+export async function createAdminSessionCookie(username, request, env) {
+  if (!configured(env)) {
+    const error = new Error("Login admin belum dikonfigurasi dengan aman.");
+    error.status = 503;
+    throw error;
+  }
+  const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify({
+    username,
+    expiresAt: Math.floor(Date.now() / 1000) + sessionLifetimeSeconds,
+  })));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.ADMIN_SESSION_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  return `${sessionCookieName}=${payload}.${encodeBase64Url(signature)}; ${cookieOptions(request, sessionLifetimeSeconds)}`;
+}
+
+export function clearAdminSessionCookie(request) {
+  return `${sessionCookieName}=; ${cookieOptions(request, 0)}`;
+}
+
+function getSessionToken(request) {
+  const cookie = request.headers.get("cookie") || "";
+  const entry = cookie.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(`${sessionCookieName}=`));
+  return entry?.slice(sessionCookieName.length + 1) || "";
+}
+
+async function getAdminIdentity(request, env) {
+  if (!configured(env)) return null;
+  const [payload, signature, extra] = getSessionToken(request).split(".");
+  if (!payload || !signature || extra) return null;
   let claims;
+  let signatureBytes;
   try {
-    header = decodeJsonPart(parts[0]);
-    claims = decodeJsonPart(parts[1]);
+    claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload)));
+    signatureBytes = decodeBase64Url(signature);
   } catch {
     return null;
   }
-  if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
-  if (claims.iss !== `https://${teamDomain}` || !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000) {
-    return null;
-  }
-  if (Number.isFinite(claims.nbf) && claims.nbf > Date.now() / 1000) return null;
-  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audiences.includes(audience)) return null;
-  if (typeof claims.email !== "string") return null;
+  if (
+    typeof claims.username !== "string"
+    || claims.username !== env.ADMIN_USERNAME.trim()
+    || !Number.isInteger(claims.expiresAt)
+    || claims.expiresAt <= Math.floor(Date.now() / 1000)
+  ) return null;
 
-  if (!cachedAccessKeys || cachedAccessKeysUntil < Date.now()) {
-    let response;
-    try {
-      response = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`);
-    } catch (cause) {
-      const error = new Error("Cloudflare Access tidak dapat diverifikasi.");
-      error.status = 503;
-      error.cause = cause;
-      throw error;
-    }
-    if (!response.ok) {
-      const error = new Error("Cloudflare Access tidak dapat diverifikasi.");
-      error.status = 503;
-      throw error;
-    }
-    const jwks = await response.json();
-    cachedAccessKeys = jwks.keys || [];
-    cachedAccessKeysUntil = Date.now() + 5 * 60 * 1000;
-  }
-  const jwk = cachedAccessKeys.find((key) => key.kid === header.kid && key.kty === "RSA");
-  if (!jwk) return null;
   try {
-    const publicKey = await crypto.subtle.importKey(
-      "jwk",
-      jwk,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(env.ADMIN_SESSION_SECRET),
+      { name: "HMAC", hash: "SHA-256" },
       false,
       ["verify"],
     );
-    const signature = decodeBase64Url(parts[2]);
-    const signedContent = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
-    const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, signature, signedContent);
-    if (!valid) return null;
-    return { email: claims.email.toLowerCase() };
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      signatureBytes,
+      new TextEncoder().encode(payload),
+    );
+    return valid ? { username: claims.username } : null;
   } catch {
     return null;
   }
 }
 
 export async function requireAdmin(request, env) {
-  const identity = await getAccessIdentity(request, env);
-  if (!identity) return { response: json({ error: "Silakan login melalui Cloudflare Access." }, 401) };
-  const allowed = (env.ADMIN_EMAILS || "")
-    .split(",")
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean);
-  if (!allowed.includes(identity.email)) {
-    return { response: json({ error: "Akun ini tidak memiliki akses admin." }, 403) };
+  if (!configured(env)) {
+    return { response: json({ error: "Login admin belum dikonfigurasi dengan aman." }, 503) };
   }
+  const identity = await getAdminIdentity(request, env);
+  if (!identity) return { response: json({ error: "Silakan login untuk membuka dashboard admin." }, 401) };
   return { identity };
 }
 

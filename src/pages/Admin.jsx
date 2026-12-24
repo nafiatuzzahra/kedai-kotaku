@@ -9,7 +9,11 @@ async function api(path, options = {}) {
     headers: { "content-type": "application/json", ...options.headers },
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Permintaan gagal.");
+  if (!response.ok) {
+    const error = new Error(result.error || "Permintaan gagal.");
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -23,6 +27,8 @@ function Admin() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [loggingIn, setLoggingIn] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -40,7 +46,16 @@ function Admin() {
       setStore(nextStore);
       setSummary(nextSummary);
       setTelegram(nextTelegram);
+      setAuthRequired(false);
     } catch (loadError) {
+      if (loadError.status === 401) {
+        setAuthRequired(true);
+        setError("");
+        return;
+      }
+      if (loadError.status === 503 && loadError.message.includes("Login admin")) {
+        setAuthRequired(true);
+      }
       setError(loadError.message);
     } finally {
       setLoading(false);
@@ -51,6 +66,43 @@ function Admin() {
     Promise.resolve().then(loadData);
   }, [loadData]);
 
+  async function login(event) {
+    event.preventDefault();
+    setError("");
+    setLoggingIn(true);
+    const formData = new FormData(event.currentTarget);
+    try {
+      await api("/api/admin/login", {
+        method: "POST",
+        body: JSON.stringify({
+          username: formData.get("username"),
+          password: formData.get("password"),
+        }),
+      });
+      await loadData();
+    } catch (loginError) {
+      setError(loginError.message);
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function logout() {
+    try {
+      await api("/api/admin/logout", { method: "POST", body: "{}" });
+      setAuthRequired(true);
+      setOrders([]);
+      setMenu([]);
+      setStore(null);
+      setSummary(null);
+      setTelegram(null);
+      setNotice("");
+      setError("");
+    } catch (logoutError) {
+      setError(logoutError.message);
+    }
+  }
+
   async function changeStatus(order, status) {
     setNotice("");
     setError("");
@@ -60,7 +112,7 @@ function Admin() {
         body: JSON.stringify({ status }),
       });
       setNotice(result.notificationWarning
-        ? `Status ${order.orderNumber} diperbarui menjadi ${status}, tetapi sebagian notifikasi Telegram gagal.`
+        ? `Status ${order.orderNumber} diperbarui menjadi ${status}, tetapi notifikasi Telegram ke admin gagal.`
         : `Status ${order.orderNumber} diperbarui menjadi ${status}.`);
       await loadData();
     } catch (actionError) {
@@ -93,6 +145,7 @@ function Admin() {
         method: "PATCH",
         body: JSON.stringify({
           ordersOpen: formData.get("ordersOpen") === "on",
+          paymentMode: formData.get("paymentMode"),
           manualQrisUrl: formData.get("manualQrisUrl"),
         }),
       });
@@ -106,13 +159,12 @@ function Admin() {
   async function saveTelegramRoles(event) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
-    const roles = Object.fromEntries(["admin", "kitchen", "owner"].map((role) => [
-      role,
-      String(formData.get(`telegram-${role}`) || "")
+    const roles = {
+      admin: String(formData.get("telegram-admin") || "")
         .split(/[,\s]+/)
         .map((id) => id.trim())
         .filter(Boolean),
-    ]));
+    };
     try {
       const result = await api("/api/admin/telegram/roles", {
         method: "PUT",
@@ -136,6 +188,32 @@ function Admin() {
     }
   }
 
+  if (authRequired) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#fffdf7] px-4 py-8 text-stone-800">
+        <form onSubmit={login} className="w-full max-w-sm space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+          <div>
+            <a href="/" className="text-sm font-bold text-[#8136be]">← Kembali ke website</a>
+            <h1 className="mt-4 text-2xl font-black text-[#37251f]">Login admin</h1>
+            <p className="mt-1 text-sm text-stone-600">Masukkan kredensial admin untuk membuka dashboard.</p>
+          </div>
+          {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{error}</p>}
+          <label className="block text-sm font-bold">
+            Nama pengguna
+            <input name="username" autoComplete="username" required maxLength="100" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+          </label>
+          <label className="block text-sm font-bold">
+            Kata sandi
+            <input name="password" type="password" autoComplete="current-password" required maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+          </label>
+          <button disabled={loggingIn} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white disabled:opacity-60">
+            {loggingIn ? "Memeriksa..." : "Masuk"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#fffdf7] px-4 py-8 text-stone-800 sm:px-8">
       <div className="mx-auto max-w-6xl">
@@ -143,16 +221,19 @@ function Admin() {
           <div>
             <a href="/" className="text-sm font-bold text-[#8136be]">← Kembali ke website</a>
             <h1 className="mt-2 text-3xl font-black text-[#37251f]">Admin Kedai KotaKu</h1>
-            <p className="mt-1 text-sm text-stone-600">Akses admin dilindungi Cloudflare Access.</p>
+            <p className="mt-1 text-sm text-stone-600">Sesi login admin aman dan berakhir otomatis setelah 12 jam.</p>
           </div>
-          <button onClick={loadData} className="rounded-xl border border-stone-300 bg-white px-4 py-2 font-bold">Muat ulang</button>
+          <div className="flex gap-2">
+            <button onClick={loadData} className="rounded-xl border border-stone-300 bg-white px-4 py-2 font-bold">Muat ulang</button>
+            <button onClick={logout} className="rounded-xl border border-red-200 bg-white px-4 py-2 font-bold text-red-700">Keluar</button>
+          </div>
         </header>
 
         {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-800">{error}</p>}
         {notice && <p role="status" className="mt-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-bold text-green-800">{notice}</p>}
 
         {summary && (
-          <section className="mt-6 grid gap-4 sm:grid-cols-2" aria-label="Ringkasan hari ini">
+          <section className="mt-6 grid gap-4 sm:grid-cols-3" aria-label="Ringkasan hari ini">
             <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
               <p className="text-sm font-bold text-stone-500">Pesanan hari ini · {summary.date}</p>
               <p className="mt-2 text-3xl font-black">{summary.orderCount}</p>
@@ -160,6 +241,10 @@ function Admin() {
             <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
               <p className="text-sm font-bold text-stone-500">Penjualan terbayar hari ini</p>
               <p className="mt-2 text-3xl font-black text-[#e7007d]">{formatRupiah(summary.salesTotal)}</p>
+            </article>
+            <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
+              <p className="text-sm font-bold text-stone-500">Fee platform hari ini</p>
+              <p className="mt-2 text-3xl font-black text-[#8136be]">{formatRupiah(summary.platformFeeTotal || 0)}</p>
             </article>
           </section>
         )}
@@ -204,7 +289,8 @@ function Admin() {
                           </li>
                         ))}
                       </ul>
-                      <p className="mt-3 text-right text-lg font-black">{formatRupiah(order.total)}</p>
+                      <p className="mt-3 text-right text-sm text-stone-500">Termasuk biaya layanan {formatRupiah(order.platformFee || 500)}</p>
+                      <p className="mt-1 text-right text-lg font-black">{formatRupiah(order.total)}</p>
                       {availableStatuses.length > 0 && (
                         <div className="mt-3 flex flex-wrap justify-end gap-2">
                           {availableStatuses.map((status) => (
@@ -254,10 +340,23 @@ function Admin() {
                       Terima pesanan
                       <input type="checkbox" name="ordersOpen" defaultChecked={store.ordersOpen} className="h-5 w-5 accent-[#8136be]" />
                     </label>
+                    <fieldset>
+                      <legend className="font-bold">Metode QRIS</legend>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
+                          <input type="radio" name="paymentMode" value="manual" defaultChecked={store.paymentMode !== "automatic"} />
+                          <span><b>QRIS manual</b><small className="block text-stone-500">Tampilkan QRIS dan konfirmasi via WhatsApp.</small></span>
+                        </label>
+                        <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
+                          <input type="radio" name="paymentMode" value="automatic" defaultChecked={store.paymentMode === "automatic"} />
+                          <span><b>QRIS otomatis</b><small className="block text-stone-500">Aktif setelah provider pembayaran dikonfigurasi.</small></span>
+                        </label>
+                      </div>
+                    </fieldset>
                     <label className="block text-sm font-bold">
                       URL gambar QRIS statis
                       <input name="manualQrisUrl" type="url" defaultValue={store.manualQrisUrl} placeholder="https://... atau /qris.png" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
-                      <span className="mt-1 block font-normal text-stone-500">Gunakan gambar QRIS resmi milik kedai. Tanpa URL, pesanan tetap tercatat dan pelanggan diarahkan untuk meminta QRIS lewat WhatsApp.</span>
+                      <span className="mt-1 block font-normal text-stone-500">Gambar QRIS aktif saat ini berasal dari aset resmi yang sudah diunggah. Tanpa URL, pesanan tetap tercatat dan pelanggan diarahkan untuk meminta QRIS lewat WhatsApp.</span>
                     </label>
                     <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Tahap ini hanya mendukung pembayaran manual. Pembayaran otomatis akan ditambahkan pada tahap berikutnya.</p>
                     <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Simpan pengaturan</button>
@@ -269,19 +368,17 @@ function Admin() {
                       <h2 className="text-xl font-black">Notifikasi Telegram</h2>
                       <p className="mt-1 text-sm text-stone-600">Secret bot disimpan di Cloudflare Worker, bukan di sini. Siapkan secret terlebih dahulu, lalu kirim /start ke bot secara privat atau di grup untuk melihat Chat ID.</p>
                     </div>
-                    {["admin", "kitchen", "owner"].map((role) => (
-                      <label key={role} className="block text-sm font-bold">
-                        Chat ID {role === "kitchen" ? "dapur" : role}
-                        <textarea
-                          name={`telegram-${role}`}
-                          defaultValue={telegram.roles[role].join(", ")}
-                          rows="2"
-                          placeholder="Pisahkan beberapa ID dengan koma atau baris baru"
-                          className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal"
-                        />
-                      </label>
-                    ))}
-                    <p className="rounded-lg bg-purple-50 p-3 text-sm text-purple-900">Admin menerima pesanan baru dan perubahan status; dapur hanya menerima pesanan lunas tanpa nomor telepon; owner menerima ringkasan harian. Semua anggota grup yang didaftarkan pada role dapat menggunakan tombol.</p>
+                    <label className="block text-sm font-bold">
+                      Chat ID admin
+                      <textarea
+                        name="telegram-admin"
+                        defaultValue={telegram.roles.admin.join(", ")}
+                        rows="2"
+                        placeholder="Pisahkan beberapa ID dengan koma atau baris baru"
+                        className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal"
+                      />
+                    </label>
+                    <p className="rounded-lg bg-purple-50 p-3 text-sm text-purple-900">Hanya chat admin yang didaftarkan di sini menerima notifikasi pesanan dan perubahan status, serta dapat menggunakan tombol aksi Telegram.</p>
                     <div className="flex flex-wrap gap-3">
                       <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Simpan Chat ID</button>
                       <button type="button" onClick={setupTelegramWebhook} disabled={!telegram.webhookConfigured} className="rounded-lg border border-stone-300 px-5 py-3 font-bold disabled:cursor-not-allowed disabled:opacity-50">
