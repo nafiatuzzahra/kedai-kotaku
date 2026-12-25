@@ -1,3 +1,5 @@
+import settings from "../data/Setting.js";
+
 export function createOrder({
   customerName,
   customerPhone,
@@ -7,6 +9,7 @@ export function createOrder({
   shippingFee = 0,
   shippingLabel = "",
   deliveryLocation = "",
+  paymentMethod = "qris",
 }) {
   const name = customerName.trim();
   const phone = customerPhone.trim();
@@ -35,7 +38,7 @@ export function createOrder({
   }));
   const subtotal = orderItems.reduce((sum, item) => sum + item.subtotal, 0);
   const fee = serviceMode === "antar" ? Number(shippingFee) : 0;
-  const platformFee = 500;
+  const platformFee = settings.serviceFee;
   const total = subtotal + fee + platformFee;
 
   return {
@@ -47,6 +50,7 @@ export function createOrder({
     deliveryAddress: serviceMode === "antar" ? address : "",
     shippingLabel: serviceMode === "antar" ? shippingLabel : "",
     deliveryLocation: serviceMode === "antar" ? deliveryLocation : "",
+    paymentMethod,
     subtotal,
     shippingFee: fee,
     platformFee,
@@ -85,10 +89,12 @@ export function createWhatsAppUrl(phone, order) {
     ...(order.shippingFee
       ? [`Ongkir: Rp ${order.shippingFee.toLocaleString("id-ID")}`]
       : []),
-    `Biaya layanan: Rp ${(order.platformFee || 500).toLocaleString("id-ID")}`,
+    `Biaya layanan: Rp ${(order.platformFee ?? settings.serviceFee).toLocaleString("id-ID")}`,
     `Total: Rp ${order.total.toLocaleString("id-ID")}`,
     "",
-    "Mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.",
+    ...(order.paymentMethod === "cash"
+      ? ["Mohon siapkan pembayaran tunai saat pesanan diterima."]
+      : ["Mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp."]),
   ].join("\n");
 
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;

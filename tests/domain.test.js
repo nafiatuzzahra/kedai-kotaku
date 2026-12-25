@@ -46,9 +46,30 @@ test("menghitung harga dari katalog server dan menyimpan opsi sebagai snapshot",
   assert.equal(order.customerPhone, "628123456789");
   assert.equal(order.items[0].unitPrice, 11_000);
   assert.equal(order.subtotal, 22_000);
-  assert.equal(order.platformFee, 500);
-  assert.equal(order.total, 22_500);
+  assert.equal(order.platformFee, 1_000);
+  assert.equal(order.total, 23_000);
   assert.equal(order.items[0].options[0].label, "Boba");
+  assert.equal(order.paymentMethod, "qris");
+});
+
+test("menerima pembayaran tunai di tempat dan menolak metode pembayaran tidak dikenal", () => {
+  const input = {
+    customerName: "Ana",
+    customerPhone: "08123456789",
+    serviceMode: "bawa-pulang",
+    paymentMethod: "cash",
+    items: [{
+      menuId: "minuman-test",
+      variantId: "regular",
+      quantity: 1,
+      options: [{ groupId: "topping", valueLabel: "Boba" }],
+    }],
+  };
+  assert.equal(calculateOrder(input, catalog, storeConfig).paymentMethod, "cash");
+  assert.throws(
+    () => calculateOrder({ ...input, paymentMethod: "unknown" }, catalog, storeConfig),
+    (error) => error.status === 400,
+  );
 });
 
 test("menolak menu habis, opsi palsu, jumlah tidak valid, dan data pemesan tidak valid", () => {
@@ -85,8 +106,8 @@ test("memeriksa syarat layanan antar dan lokasi dari konfigurasi server", () => 
   };
   const order = calculateOrder(input, catalog, storeConfig);
   assert.equal(order.shippingFee, 5_000);
-  assert.equal(order.platformFee, 500);
-  assert.equal(order.total, 38_500);
+  assert.equal(order.platformFee, 1_000);
+  assert.equal(order.total, 39_000);
   assert.throws(
     () => calculateOrder({ ...input, items: [{ ...input.items[0], quantity: 2 }] }, catalog, storeConfig),
     (error) => error.status === 400,

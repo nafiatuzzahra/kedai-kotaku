@@ -23,6 +23,7 @@ export function formatOrderMessages(order, audience, status = order.status) {
     `Pesanan ${order.orderNumber}`,
     `Status: ${status}`,
     `Layanan: ${order.serviceMode === "antar" ? `Antar · ${order.deliveryLocation}` : order.serviceMode}`,
+    `Pembayaran: ${order.paymentMethod === "cash" ? "Tunai di tempat" : "QRIS manual"}`,
   ];
   header.push(`Pemesan: ${order.customerName}`, `WhatsApp: ${order.customerPhone}`);
   if (order.deliveryAddress) header.push(`Alamat: ${order.deliveryAddress}`);

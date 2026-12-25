@@ -1,3 +1,5 @@
+import settings from "../src/data/Setting.js";
+
 const STATUS = Object.freeze({
   pending: "MENUNGGU_PEMBAYARAN",
   paid: "LUNAS",
@@ -72,6 +74,8 @@ export function calculateOrder(input, catalog, storeConfig) {
   const customerPhone = normalizePhone(input.customerPhone);
   const serviceMode = input.serviceMode;
   if (!Object.hasOwn(serviceLabels, serviceMode)) throw invalid("Jenis layanan tidak valid.");
+  const paymentMethod = input.paymentMethod === undefined ? "qris" : input.paymentMethod;
+  if (!["qris", "cash"].includes(paymentMethod)) throw invalid("Jenis pembayaran tidak valid.");
 
   const items = input.items.map((requested) => {
     if (
@@ -123,13 +127,14 @@ export function calculateOrder(input, catalog, storeConfig) {
     customerName,
     customerPhone,
     serviceMode,
+    paymentMethod,
     deliveryAddress,
     deliveryLocation,
     items,
     subtotal,
     shippingFee,
-    platformFee: 500,
-    total: subtotal + shippingFee + 500,
+    platformFee: settings.serviceFee,
+    total: subtotal + shippingFee + settings.serviceFee,
   };
 }
 

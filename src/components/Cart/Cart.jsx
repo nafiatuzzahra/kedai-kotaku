@@ -32,6 +32,7 @@ function Cart({
       && serviceMode
       && (serviceMode !== "antar" || (deliveryEligible && deliveryAddress.trim() && deliveryLocation)),
   );
+  const [paymentMethod, setPaymentMethod] = useState("qris");
   const order = useMemo(
     () => (canSend
       ? createOrder({
@@ -43,18 +44,20 @@ function Cart({
           shippingFee,
           shippingLabel: deliveryLocation?.label || "",
           deliveryLocation: deliveryLocation?.label || "",
+          paymentMethod,
         })
       : null),
-    [canSend, customerName, customerPhone, items, serviceMode, deliveryAddress, shippingFee, deliveryLocation],
+    [canSend, customerName, customerPhone, items, serviceMode, deliveryAddress, shippingFee, deliveryLocation, paymentMethod],
   );
   const [submitting, setSubmitting] = useState(false);
   const [serverOrder, setServerOrder] = useState(null);
   const [fallbackOrder, setFallbackOrder] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [paymentFeedback, setPaymentFeedback] = useState(null);
   const [website, setWebsite] = useState("");
   if (!open) return null;
   const subtotal = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
-  const total = subtotal + shippingFee + 500;
+  const total = subtotal + shippingFee + settings.serviceFee;
 
   async function submitOrder() {
     if (!canSend || !order || submitting) return;
@@ -71,6 +74,7 @@ function Cart({
           serviceMode,
           deliveryAddress,
           deliveryLocationId: shippingRuleId,
+          paymentMethod,
           website,
           items: items.map((item) => ({
             menuId: item.menuId,
@@ -107,7 +111,54 @@ function Cart({
     setServerOrder(null);
     setFallbackOrder(null);
     setErrorMessage("");
+    setPaymentFeedback(null);
     onClearOrder();
+  }
+
+  function payWithMidtrans() {
+    const existingScript = document.querySelector("script[data-midtrans-snap]");
+    setPaymentFeedback({ kind: "status", message: "Menyiapkan jendela pembayaran Midtrans..." });
+    const startPayment = () => {
+      if (!window.snap) {
+        setPaymentFeedback({ kind: "error", message: "Midtrans Snap gagal dimuat. Muat ulang halaman lalu coba lagi." });
+        return;
+      }
+      try {
+        window.snap.pay(serverOrder.snapToken, {
+          onSuccess: () => setPaymentFeedback({
+            kind: "success",
+            message: "Midtrans mengonfirmasi pembayaran. Status pesanan akan diperbarui melalui webhook.",
+          }),
+          onPending: () => setPaymentFeedback({
+            kind: "status",
+            message: "Pembayaran masih menunggu penyelesaian. Selesaikan instruksi pembayaran dari Midtrans.",
+          }),
+          onError: () => setPaymentFeedback({
+            kind: "error",
+            message: "Midtrans melaporkan pembayaran gagal. Coba lagi atau gunakan metode pembayaran lain.",
+          }),
+          onClose: () => setPaymentFeedback({
+            kind: "status",
+            message: "Jendela pembayaran ditutup. Jika belum membayar, klik tombol Midtrans untuk mencoba lagi.",
+          }),
+        });
+      } catch {
+        setPaymentFeedback({ kind: "error", message: "Tidak dapat membuka pembayaran Midtrans. Coba lagi." });
+      }
+    };
+    if (existingScript) {
+      startPayment();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = serverOrder.snapJsUrl;
+    script.dataset.midtransSnap = "true";
+    script.onload = startPayment;
+    script.onerror = () => {
+      script.remove();
+      setPaymentFeedback({ kind: "error", message: "Layanan pembayaran Midtrans gagal dimuat. Periksa koneksi lalu coba lagi." });
+    };
+    document.head.appendChild(script);
   }
 
   return (
@@ -122,28 +173,60 @@ function Cart({
             <section className="space-y-4 text-center">
               <p className="text-sm font-black tracking-wide text-[#8136be]">PESANAN TERCATAT</p>
               <h3 className="text-2xl font-black text-[#37251f]">{serverOrder.orderNumber}</h3>
-              <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">Pesanan dibuat dan menunggu pembayaran.</p>
-              {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan sudah tercatat. Mohon kirim bukti pembayaran dan konfirmasi pesanan kepada kedai melalui WhatsApp agar pesanan segera diproses.</p>}
+              <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">{serverOrder.paymentMethod === "cash" ? "Pesanan dibuat. Silakan bayar tunai saat pesanan diterima." : "Pesanan dibuat dan menunggu pembayaran QRIS."}</p>
+              {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{serverOrder.paymentMethod === "cash" ? "Pesanan sudah tercatat. Mohon konfirmasi pesanan kepada kedai melalui WhatsApp agar segera diproses." : "Pesanan sudah tercatat. Mohon kirim bukti pembayaran dan konfirmasi pesanan kepada kedai melalui WhatsApp agar segera diproses."}</p>}
               <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
-              {serverOrder.manualQrisUrl ? (
+              {paymentFeedback && (
+                <p
+                  role={paymentFeedback.kind === "error" ? "alert" : "status"}
+                  aria-live="polite"
+                  className={`rounded-xl p-3 text-sm font-semibold ${
+                    paymentFeedback.kind === "error"
+                      ? "bg-red-50 text-red-800"
+                      : paymentFeedback.kind === "success"
+                        ? "bg-green-50 text-green-800"
+                        : "bg-purple-50 text-purple-900"
+                  }`}
+                >
+                  {paymentFeedback.message}
+                </p>
+              )}
+              {serverOrder.paymentMode === "automatic" && serverOrder.snapToken && (
+                <button type="button" onClick={payWithMidtrans} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white hover:bg-[#6d2aa2]">
+                  Bayar otomatis dengan Midtrans
+                </button>
+              )}
+              {serverOrder.paymentMethod === "cash" ? (
+                <p className="rounded-xl bg-green-50 p-4 text-sm font-semibold text-green-800">Pembayaran tunai dilakukan saat pesanan diterima.</p>
+              ) : serverOrder.paymentMode === "automatic" ? (
+                <p className="rounded-xl bg-purple-50 p-4 text-sm font-semibold text-purple-900">Selesaikan pembayaran melalui Midtrans. Status pesanan akan diperbarui otomatis setelah pembayaran terkonfirmasi.</p>
+              ) : serverOrder.manualQrisUrl ? (
                 <figure className="rounded-xl border border-stone-200 bg-white p-3">
                   <img src={serverOrder.manualQrisUrl} alt="QRIS Kedai KotaKu" onError={(event) => { event.currentTarget.hidden = true; }} className="mx-auto max-h-80 max-w-full rounded-lg object-contain" />
                 </figure>
               ) : (
                 <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">QRIS belum diatur. Hubungi kedai melalui WhatsApp untuk meminta kode pembayaran.</p>
               )}
-              <p className="rounded-xl bg-purple-50 p-3 text-sm font-semibold text-[#8136be]">Setelah membayar melalui QRIS, mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.</p>
-              <a href={createWhatsAppUrl(settings.whatsapp, serverOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 font-bold text-white">Kirim bukti / konfirmasi lewat WhatsApp</a>
+              {serverOrder.paymentMethod !== "cash" && serverOrder.paymentMode !== "automatic" && <p className="rounded-xl bg-purple-50 p-3 text-sm font-semibold text-[#8136be]">Setelah membayar melalui QRIS, mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.</p>}
+              {serverOrder.paymentMode !== "automatic" && (
+                <a href={createWhatsAppUrl(settings.whatsapp, serverOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 font-bold text-white">{serverOrder.paymentMethod === "cash" ? "Konfirmasi pesanan lewat WhatsApp" : "Kirim bukti / konfirmasi lewat WhatsApp"}</a>
+              )}
               <button onClick={startNewOrder} className="w-full rounded-xl border border-stone-300 py-3 font-bold">Pesan lagi</button>
             </section>
           ) : fallbackOrder ? (
             <section className="space-y-4">
               <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{errorMessage}</p>
               <p className="text-sm text-stone-600">Keranjang ini belum tersimpan di sistem. Total yang tercantum hanya perkiraan dan perlu dikonfirmasi kasir.</p>
-              <figure className="rounded-xl border border-stone-200 bg-white p-3 text-center">
-                <img src="/qris-manual.jpeg" alt="QRIS Kedai KotaKu" className="mx-auto max-h-80 max-w-full rounded-lg object-contain" />
-              </figure>
-              <p className="rounded-xl bg-purple-50 p-3 text-sm font-semibold text-[#8136be]">Setelah membayar melalui QRIS, mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.</p>
+              {fallbackOrder.paymentMethod === "cash" ? (
+                <p className="rounded-xl bg-green-50 p-4 text-sm font-semibold text-green-800">Siapkan pembayaran tunai saat pesanan diterima. Pesanan belum tercatat otomatis; konfirmasikan ke kasir.</p>
+              ) : (
+                <>
+                  <figure className="rounded-xl border border-stone-200 bg-white p-3 text-center">
+                    <img src="/qris-manual.jpeg" alt="QRIS Kedai KotaKu" className="mx-auto max-h-80 max-w-full rounded-lg object-contain" />
+                  </figure>
+                  <p className="rounded-xl bg-purple-50 p-3 text-sm font-semibold text-[#8136be]">Setelah membayar melalui QRIS, mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp.</p>
+                </>
+              )}
               <a href={createWhatsAppUrl(settings.whatsapp, fallbackOrder)} target="_blank" rel="noreferrer" className="block rounded-xl bg-[#e7007d] py-3 text-center font-bold text-white">Lanjutkan lewat WhatsApp utama</a>
               <a href={createWhatsAppUrl(settings.whatsappBackup, fallbackOrder)} target="_blank" rel="noreferrer" className="block rounded-xl border border-[#8136be] py-3 text-center font-bold text-[#8136be]">Gunakan WhatsApp cadangan</a>
               <button onClick={() => { setFallbackOrder(null); setErrorMessage(""); }} className="w-full rounded-xl py-2 text-sm font-bold text-stone-500">Kembali ke keranjang</button>
@@ -201,6 +284,20 @@ function Cart({
                     </label>
                   </div>
                 )}
+                <fieldset>
+                  <legend className="text-xs font-black tracking-wide text-[#8136be]">PILIH PEMBAYARAN</legend>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    {[
+                      ["qris", "QRIS manual"],
+                      ["cash", "Bayar di tempat"],
+                    ].map(([value, label]) => (
+                      <label key={value} className={`cursor-pointer rounded-lg border p-3 text-center text-sm font-bold ${paymentMethod === value ? "border-[#e7007d] bg-pink-50 text-[#e7007d]" : "border-pink-200 bg-white text-stone-700"}`}>
+                        <input type="radio" name="payment-method" value={value} checked={paymentMethod === value} onChange={() => setPaymentMethod(value)} className="mr-2" />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
               </div>
               {items.map((item) => (
                 <article key={item.id} className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
@@ -226,11 +323,11 @@ function Cart({
             <div className="space-y-1 text-sm">
               <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Subtotal</span><span className="font-bold">Rp {subtotal.toLocaleString("id-ID")}</span></div>
               {serviceMode === "antar" && <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Ongkir</span><span className="font-bold">{deliveryLocation ? `Rp ${shippingFee.toLocaleString("id-ID")}` : "Belum dipilih"}</span></div>}
-              <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Biaya layanan</span><span className="font-bold">Rp 500</span></div>
+              <div className="flex items-center justify-between"><span className="font-bold text-stone-600">Biaya layanan</span><span className="font-bold">Rp {settings.serviceFee.toLocaleString("id-ID")}</span></div>
             </div>
             <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="font-bold text-stone-600">Total pesanan</span><span className="text-xl font-black text-[#37251f]">Rp {total.toLocaleString("id-ID")}</span></div>
             {errorMessage && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{errorMessage}</p>}
-            <button disabled={!canSend || submitting} onClick={submitOrder} className={`mt-3 w-full rounded-xl py-3 text-center font-bold text-white ${canSend && !submitting ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>{submitting ? "Mengirim pesanan..." : "Buat pesanan dan bayar QRIS"}</button>
+            <button disabled={!canSend || submitting} onClick={submitOrder} className={`mt-3 w-full rounded-xl py-3 text-center font-bold text-white ${canSend && !submitting ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>{submitting ? "Mengirim pesanan..." : paymentMethod === "cash" ? "Buat pesanan, bayar di tempat" : "Buat pesanan dan bayar QRIS"}</button>
             <p className="mt-2 text-xs text-stone-500">Jika layanan online tidak tersedia, kami akan menyiapkan pesan WhatsApp. Pesanan WhatsApp tidak tercatat otomatis.</p>
             <button onClick={onClearOrder} className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-stone-500 hover:bg-stone-100">Selesai, kosongkan keranjang</button>
           </div>

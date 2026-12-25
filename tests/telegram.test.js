@@ -66,3 +66,17 @@ test("pesan order hanya mendukung admin", () => {
   assert.throws(() => formatOrderMessages(order, "kitchen"));
   assert.throws(() => formatOrderMessages(order, "owner"));
 });
+
+test("pesan admin menyebutkan metode pembayaran tunai", () => {
+  const text = formatOrderMessages({
+    orderNumber: "KK-ORDER-123",
+    status: "MENUNGGU_PEMBAYARAN",
+    customerName: "Ana",
+    customerPhone: "628123456789",
+    serviceMode: "bawa-pulang",
+    paymentMethod: "cash",
+    items: [],
+    total: 10_000,
+  }, "admin").join("\n");
+  assert.match(text, /Pembayaran: Tunai di tempat/);
+});

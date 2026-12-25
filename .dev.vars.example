@@ -8,6 +8,10 @@ ADMIN_SESSION_SECRET=
 # Secret acak untuk pembatasan pesanan.
 ORDER_RATE_LIMIT_SECRET=generate-a-unique-random-secret
 
+# Midtrans Sandbox; jangan gunakan Server Key di variabel frontend.
+MIDTRANS_SERVER_KEY=
+MIDTRANS_IS_PRODUCTION=false
+
 # Isi hanya jika notifikasi Telegram digunakan.
 TELEGRAM_BOT_TOKEN=123456789:replace-with-your-bot-token
 TELEGRAM_WEBHOOK_SECRET=generate-a-random-alphanumeric-secret

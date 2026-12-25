@@ -86,16 +86,18 @@ function Admin() {
       setSummary(nextSummary);
       setTelegram(nextTelegram);
       setAuthRequired(false);
+      return true;
     } catch (loadError) {
       if (loadError.status === 401) {
         setAuthRequired(true);
         setError("");
-        return;
+        return false;
       }
       if (loadError.status === 503 && loadError.message.includes("Login admin")) {
         setAuthRequired(true);
       }
       setError(loadError.message);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -108,6 +110,7 @@ function Admin() {
   async function login(event) {
     event.preventDefault();
     setError("");
+    setNotice("");
     setLoggingIn(true);
     const formData = new FormData(event.currentTarget);
     try {
@@ -119,7 +122,7 @@ function Admin() {
           expectedRole: loginRole || undefined,
         }),
       });
-      await loadData();
+      if (await loadData()) setNotice("Login berhasil.");
     } catch (loginError) {
       setError(loginError.message);
     } finally {
@@ -128,6 +131,8 @@ function Admin() {
   }
 
   async function logout() {
+    setError("");
+    setNotice("");
     try {
       await api("/api/admin/logout", { method: "POST", body: "{}" });
       setAuthRequired(true);
@@ -139,14 +144,15 @@ function Admin() {
       setTelegram(null);
       setOperatorConfigured(false);
       setLoginRole("");
-      setNotice("");
-      setError("");
+      setNotice("Berhasil keluar dari dashboard.");
     } catch (logoutError) {
       setError(logoutError.message);
     }
   }
 
   async function switchToOwnerLogin() {
+    setError("");
+    setNotice("");
     try {
       await api("/api/admin/logout", { method: "POST", body: "{}" });
       setIdentity(null);
@@ -158,8 +164,7 @@ function Admin() {
       setOperatorConfigured(false);
       setLoginRole("owner");
       setAuthRequired(true);
-      setNotice("");
-      setError("");
+      setNotice("Silakan masuk dengan akun Owner.");
     } catch (logoutError) {
       setError(logoutError.message);
     }
@@ -167,6 +172,8 @@ function Admin() {
 
   async function changeOwnerPassword(event) {
     event.preventDefault();
+    setError("");
+    setNotice("");
     const form = event.currentTarget;
     const formData = new FormData(form);
     try {
@@ -187,6 +194,8 @@ function Admin() {
 
   async function saveOperatorPassword(event) {
     event.preventDefault();
+    setError("");
+    setNotice("");
     const form = event.currentTarget;
     const formData = new FormData(form);
     try {
@@ -221,6 +230,8 @@ function Admin() {
   }
 
   async function saveMenu(item, formData) {
+    setError("");
+    setNotice("");
     const prices = Object.fromEntries(item.variants.map((variant) => [
       variant.id,
       Number(formData.get(`price-${variant.id}`)),
@@ -239,6 +250,8 @@ function Admin() {
 
   async function saveStore(event) {
     event.preventDefault();
+    setError("");
+    setNotice("");
     const formData = new FormData(event.currentTarget);
     try {
       const nextStore = await api("/api/admin/settings", {
@@ -258,6 +271,8 @@ function Admin() {
 
   async function saveTelegramRoles(event) {
     event.preventDefault();
+    setError("");
+    setNotice("");
     const formData = new FormData(event.currentTarget);
     const roles = {
       admin: String(formData.get("telegram-admin") || "")
@@ -279,6 +294,7 @@ function Admin() {
 
   async function setupTelegramWebhook() {
     setError("");
+    setNotice("");
     try {
       await api("/api/admin/telegram/setup", { method: "POST", body: "{}" });
       setNotice("Webhook Telegram berhasil dipasang.");
@@ -306,6 +322,7 @@ function Admin() {
             </p>
           </div>
           {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{error}</p>}
+          {notice && <p role="status" className="rounded-xl bg-green-50 p-3 text-sm font-bold text-green-800">{notice}</p>}
           <label className="block text-sm font-bold">
             Nama pengguna
             <input name="username" autoComplete="username" required maxLength="100" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
@@ -342,13 +359,21 @@ function Admin() {
                 Omzet Owner
               </button>
             )}
-            <button onClick={loadData} className="rounded-xl border border-stone-300 bg-white px-4 py-2 font-bold">Muat ulang</button>
+            <button onClick={async () => {
+              setError("");
+              setNotice("");
+              if (await loadData()) setNotice("Data berhasil dimuat ulang.");
+            }} className="rounded-xl border border-stone-300 bg-white px-4 py-2 font-bold">Muat ulang</button>
             <button onClick={logout} className="rounded-xl border border-red-200 bg-white px-4 py-2 font-bold text-red-700">Keluar</button>
           </div>
         </header>
 
-        {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-800">{error}</p>}
-        {notice && <p role="status" className="mt-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-bold text-green-800">{notice}</p>}
+        {(error || notice) && (
+          <div className="sticky top-2 z-50 mt-5 space-y-2">
+            {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-800">{error}</p>}
+            {notice && <p role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-bold text-green-800">{notice}</p>}
+          </div>
+        )}
 
         {identity?.role === "owner" && summary && (
           <section className="mt-6 grid gap-4 sm:grid-cols-3" aria-label="Ringkasan hari ini">
@@ -417,7 +442,7 @@ function Admin() {
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <h2 className="text-lg font-black">{order.orderNumber}</h2>
-                          <p className="mt-1 text-sm text-stone-600">{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB · {order.paymentMode.toUpperCase()}</p>
+                          <p className="mt-1 text-sm text-stone-600">{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB · {order.paymentMethod === "cash" ? "TUNAI DI TEMPAT" : order.paymentMode === "automatic" ? "MIDTRANS QRIS" : "QRIS MANUAL"}</p>
                         </div>
                         <span className="rounded-full bg-purple-50 px-3 py-1 text-xs font-black text-[#8136be]">{order.status}</span>
                       </div>
@@ -532,16 +557,16 @@ function Admin() {
                         </label>
                         <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
                           <input type="radio" name="paymentMode" value="automatic" defaultChecked={store.paymentMode === "automatic"} />
-                          <span><b>QRIS otomatis</b><small className="block text-stone-500">Aktif setelah provider pembayaran dikonfigurasi.</small></span>
+                          <span><b>QRIS otomatis</b><small className="block text-stone-500">Pembayaran diproses lewat Midtrans Snap; siapkan Server Key dan webhook.</small></span>
                         </label>
                       </div>
                     </fieldset>
                     <label className="block text-sm font-bold">
                       URL gambar QRIS statis
-                      <input name="manualQrisUrl" type="url" defaultValue={store.manualQrisUrl} placeholder="https://... atau /qris.png" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                      <input name="manualQrisUrl" type="text" defaultValue={store.manualQrisUrl} placeholder="https://... atau /qris.png" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
                       <span className="mt-1 block font-normal text-stone-500">Gambar QRIS aktif saat ini berasal dari aset resmi yang sudah diunggah. Tanpa URL, pesanan tetap tercatat dan pelanggan diarahkan untuk meminta QRIS lewat WhatsApp.</span>
                     </label>
-                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Tahap ini hanya mendukung pembayaran manual. Pembayaran otomatis akan ditambahkan pada tahap berikutnya.</p>
+                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Untuk QRIS otomatis, pastikan MIDTRANS_SERVER_KEY dan mode Sandbox/Production sudah sesuai di Cloudflare Worker, serta URL notifikasi Midtrans mengarah ke endpoint webhook Worker.</p>
                     <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Simpan pengaturan</button>
                   </form>
                 )}

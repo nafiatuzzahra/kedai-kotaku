@@ -1,6 +1,6 @@
 const sessionCookieName = "kk_admin_session";
 const sessionLifetimeSeconds = 12 * 60 * 60;
-const passwordIterations = 310_000;
+const passwordIterations = 100_000;
 const reservedOperatorUsername = "operasional";
 
 function encodeBase64Url(bytes) {
@@ -57,7 +57,7 @@ function requireSessionSecret(env) {
   }
 }
 
-async function passwordHash(password, salt) {
+async function passwordHash(password, salt, iterations) {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
@@ -68,7 +68,7 @@ async function passwordHash(password, salt) {
   const bits = await crypto.subtle.deriveBits({
     name: "PBKDF2",
     salt,
-    iterations: passwordIterations,
+    iterations,
     hash: "SHA-256",
   }, key, 256);
   return new Uint8Array(bits);
@@ -81,19 +81,23 @@ export async function createPasswordRecord(password) {
     throw error;
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const hash = await passwordHash(password, salt);
-  return { salt: encodeBase64Url(salt), hash: encodeBase64Url(hash) };
+  const hash = await passwordHash(password, salt, passwordIterations);
+  return {
+    salt: encodeBase64Url(salt),
+    hash: encodeBase64Url(hash),
+    iterations: passwordIterations,
+  };
 }
 
-async function verifyPassword(password, salt, hash) {
+async function verifyPassword(password, salt, hash, iterations) {
   let saltBytes;
   try {
     saltBytes = decodeBase64Url(salt);
   } catch {
     return false;
   }
-  if (saltBytes.length !== 16) return false;
-  const candidate = encodeBase64Url(await passwordHash(password, saltBytes));
+  if (saltBytes.length !== 16 || !Number.isInteger(iterations) || iterations < 1) return false;
+  const candidate = encodeBase64Url(await passwordHash(password, saltBytes, iterations));
   return constantTimeEqual(candidate, hash);
 }
 
@@ -117,13 +121,13 @@ async function bootstrapOwner(db, username, password, env) {
   await db.batch([
     db.prepare(`
       INSERT INTO admin_accounts (
-        username, role, password_salt, password_hash, session_version, enabled, created_at, updated_at
+        username, role, password_salt, password_hash, password_iterations, session_version, enabled, created_at, updated_at
       )
-      SELECT ?, 'owner', ?, ?, 0, 1, ?, ?
+      SELECT ?, 'owner', ?, ?, ?, 0, 1, ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM admin_auth_state WHERE id = 1)
         AND NOT EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'owner')
       ON CONFLICT(role) DO NOTHING
-    `).bind(env.ADMIN_USERNAME.trim(), record.salt, record.hash, now, now),
+    `).bind(env.ADMIN_USERNAME.trim(), record.salt, record.hash, record.iterations, now, now),
     db.prepare(`
       INSERT INTO admin_auth_state (id, initialized_at)
       SELECT 1, ? WHERE EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'owner')
@@ -143,11 +147,16 @@ export async function verifyAdminCredentials(db, username, password, env, expect
 
   await bootstrapOwner(db, username, password, env);
   const account = await db.prepare(`
-    SELECT username, role, password_salt, password_hash, session_version, enabled
+    SELECT username, role, password_salt, password_hash, password_iterations, session_version, enabled
     FROM admin_accounts WHERE username = ?
   `).bind(username).first();
   if (!account || account.enabled !== 1 || (expectedRole && account.role !== expectedRole)) return null;
-  if (!await verifyPassword(password, account.password_salt, account.password_hash)) return null;
+  if (!await verifyPassword(
+    password,
+    account.password_salt,
+    account.password_hash,
+    account.password_iterations,
+  )) return null;
   return {
     username: account.username,
     role: account.role,

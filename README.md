@@ -6,7 +6,7 @@ Website katalog dan pemesanan untuk Kedai KotaKu, Wonosobo. Pengunjung dapat mel
 
 - [x] Tahap 1 — Pemesanan manual, API Worker + D1, dashboard admin, dan fallback WhatsApp (implementasi dan uji lokal; konfigurasi akun/QRIS staging belum dilakukan)
 - [x] Tahap 2 — Notifikasi Telegram admin-only (implementasi dan uji lokal; bot/akun Cloudflare belum dikonfigurasi)
-- [ ] Tahap 3 — Integrasi Duitku di sandbox
+- [ ] Tahap 3 — Integrasi Midtrans Snap di sandbox
 - [ ] Tahap 4 — Toggle pembayaran otomatis dan uji alur end-to-end
 - [ ] Tahap 5 — Laporan dan ekspor PDF/XLSX
 
@@ -64,14 +64,14 @@ Ada dua cara untuk mengganti QRIS yang tampil setelah pesanan atau pada fallback
 
 Gambar harus berupa QRIS milik kedai yang resmi dan dapat dipindai. Jangan gunakan contoh gambar jika belum mengganti dengan QRIS yang sudah aktif. URL dapat berupa HTTPS (direkomendasikan) atau path lokal yang dimulai dengan `/`.
 
-### Toggle QRIS dan fee Rp500
+### Toggle QRIS dan biaya layanan Rp1.000
 
 Di `/admin` > tab **Pengaturan**, pilih salah satu metode pembayaran:
 
 - **QRIS manual:** menampilkan QRIS statis dan meminta pembeli mengirim bukti pembayaran melalui WhatsApp.
-- **QRIS otomatis:** disimpan sebagai pengaturan, tetapi pembayaran belum diproses sampai provider QRIS dinamis dikonfigurasi. Mengaktifkannya sebelum integrasi provider akan menolak pembuatan pesanan baru.
+- **QRIS otomatis:** menggunakan Midtrans Snap. Untuk Sandbox/Production, Worker memerlukan Server Key yang sesuai dan Midtrans harus dapat mengakses endpoint webhook publik HTTPS.
 
-Setiap pesanan menambahkan **biaya layanan Rp500** ke total. Fee dihitung server-side, disimpan pada kolom `platform_fee`, dan dihitung sebagai pendapatan platform hanya ketika status pesanan berubah menjadi **LUNAS** atau **SELESAI**. Dashboard admin menampilkan:
+Pesanan baru menambahkan **biaya layanan Rp1.000** ke total. Biaya dihitung server-side, disimpan pada kolom `platform_fee`, dan dihitung sebagai pendapatan platform hanya ketika status pesanan berubah menjadi **LUNAS** atau **SELESAI**. Nilai pada pesanan lama tidak diubah. Dashboard admin menampilkan:
 
 - jumlah pesanan;
 - penjualan terbayar hari ini;

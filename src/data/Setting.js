@@ -16,6 +16,7 @@ const settings = {
     { id: "arah unsiq", label: "Unsiq", fee: 5000 },
   ],
   minimumDeliveryItems: 3,
+  serviceFee: 1000,
 };
 
 export default settings;

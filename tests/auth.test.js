@@ -15,8 +15,37 @@ const env = {
 };
 const passwordRecord = await createPasswordRecord(env.ADMIN_PASSWORD);
 
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function createLegacyPasswordRecord(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({
+    name: "PBKDF2",
+    salt,
+    iterations: 310_000,
+    hash: "SHA-256",
+  }, key, 256);
+  return {
+    salt: encodeBase64Url(salt),
+    hash: encodeBase64Url(new Uint8Array(bits)),
+    iterations: 310_000,
+  };
+}
+
+const legacyPasswordRecord = await createLegacyPasswordRecord(env.ADMIN_PASSWORD);
+
 class MemoryAdminDb {
-  constructor({ initialized = false, operator = false } = {}) {
+  constructor({
+    initialized = false,
+    operator = false,
+    ownerPasswordRecord = passwordRecord,
+    operatorPasswordRecord = passwordRecord,
+  } = {}) {
     this.accounts = new Map();
     this.authInitialized = initialized;
     this.loginAttempts = 0;
@@ -24,8 +53,9 @@ class MemoryAdminDb {
       this.accounts.set(env.ADMIN_USERNAME, {
         username: env.ADMIN_USERNAME,
         role: "owner",
-        password_salt: passwordRecord.salt,
-        password_hash: passwordRecord.hash,
+        password_salt: ownerPasswordRecord.salt,
+        password_hash: ownerPasswordRecord.hash,
+        password_iterations: ownerPasswordRecord.iterations,
         session_version: 0,
         enabled: 1,
       });
@@ -34,8 +64,9 @@ class MemoryAdminDb {
       this.accounts.set("operasional", {
         username: "operasional",
         role: "operator",
-        password_salt: passwordRecord.salt,
-        password_hash: passwordRecord.hash,
+        password_salt: operatorPasswordRecord.salt,
+        password_hash: operatorPasswordRecord.hash,
+        password_iterations: operatorPasswordRecord.iterations,
         session_version: 0,
         enabled: 1,
       });
@@ -83,25 +114,27 @@ class MemoryAdminDb {
 
   async run(query, values) {
     if (query.includes("UPDATE admin_accounts")) {
-      const [salt, hash, updatedAt, username, sessionVersion] = values;
+      const [salt, hash, iterations, updatedAt, username, sessionVersion] = values;
       const account = this.accounts.get(username);
       if (!account || account.session_version !== sessionVersion) return { meta: { changes: 0 } };
       Object.assign(account, {
         password_salt: salt,
         password_hash: hash,
+        password_iterations: iterations,
         session_version: account.session_version + 1,
         updated_at: updatedAt,
       });
       return { meta: { changes: 1 } };
     }
     if (query.includes("INSERT INTO admin_accounts") && query.includes("'operator'")) {
-      const [salt, hash, createdAt, updatedAt] = values;
+      const [salt, hash, iterations, createdAt, updatedAt] = values;
       const previous = [...this.accounts.values()].find((item) => item.role === "operator");
       this.accounts.set("operasional", {
         username: "operasional",
         role: "operator",
         password_salt: salt,
         password_hash: hash,
+        password_iterations: iterations,
         session_version: previous ? previous.session_version + 1 : 0,
         enabled: 1,
         created_at: previous?.created_at || createdAt,
@@ -120,12 +153,13 @@ class MemoryAdminDb {
   async batch(statements) {
     const createOwner = statements[0];
     if (!this.authInitialized && ![...this.accounts.values()].some((item) => item.role === "owner")) {
-      const [username, salt, hash, createdAt, updatedAt] = createOwner.values;
+      const [username, salt, hash, iterations, createdAt, updatedAt] = createOwner.values;
       this.accounts.set(username, {
         username,
         role: "owner",
         password_salt: salt,
         password_hash: hash,
+        password_iterations: iterations,
         session_version: 0,
         enabled: 1,
         created_at: createdAt,
@@ -154,9 +188,19 @@ test("kredensial bootstrap membuat akun Owner dengan hash di D1, sekali saja", a
   assert.deepEqual(identity, { username: "kedai-admin", role: "owner", sessionVersion: 0 });
   assert.equal(db.authInitialized, true);
   assert.notEqual(db.accounts.get("kedai-admin").password_hash, env.ADMIN_PASSWORD);
+  assert.equal(db.accounts.get("kedai-admin").password_iterations, 100_000);
 
   const oldBootstrapPassword = await verifyAdminCredentials(db, env.ADMIN_USERNAME, "a-different-valid-password", env);
   assert.equal(oldBootstrapPassword, null);
+});
+
+test("login tetap memverifikasi hash akun lama dengan jumlah iterasi tersimpan", async () => {
+  const db = new MemoryAdminDb({
+    initialized: true,
+    ownerPasswordRecord: legacyPasswordRecord,
+  });
+  const identity = await verifyAdminCredentials(db, env.ADMIN_USERNAME, env.ADMIN_PASSWORD, env);
+  assert.equal(identity.username, env.ADMIN_USERNAME);
 });
 
 test("bootstrap ditolak jika konfigurasi Owner belum memenuhi kebijakan password", async () => {

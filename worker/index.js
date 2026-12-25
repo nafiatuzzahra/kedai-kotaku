@@ -15,6 +15,12 @@ import {
   roleNames,
   validateTelegramRoleIds,
 } from "./telegram.js";
+import {
+  createMidtransSnapToken,
+  midtransSnapJsUrl,
+  midtransStatus,
+  verifyMidtransSignature,
+} from "./midtrans.js";
 
 const orderWindowSeconds = 600;
 const orderLimitPerWindow = 5;
@@ -41,6 +47,7 @@ function mapOrderRow(row) {
     platformFee: row.platform_fee,
     total: row.total,
     paymentMode: row.payment_mode,
+    paymentMethod: row.payment_method || "qris",
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -112,7 +119,7 @@ async function notifyNewOrder(db, env, order) {
     "admin",
     formatOrderMessages(order, "admin"),
     order.paymentMode === "manual" && order.status === STATUS.pending
-      ? orderKeyboard("pay", order.orderNumber, "Tandai Lunas")
+      ? orderKeyboard("pay", order.orderNumber, order.paymentMethod === "cash" ? "Tandai Tunai Diterima" : "Tandai Lunas")
       : undefined,
   );
 }
@@ -120,7 +127,7 @@ async function notifyNewOrder(db, env, order) {
 async function notifyOrderStatus(db, env, orderNumber, status) {
   const row = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, status,
+      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, payment_method, status,
       created_at, updated_at
     FROM orders WHERE order_number = ?
   `).bind(orderNumber).first();
@@ -322,11 +329,6 @@ async function createOrder(request, db, env) {
     error.status = 409;
     throw error;
   }
-  if (config.paymentMode === "automatic") {
-    const error = new Error("Pembayaran QRIS otomatis belum dikonfigurasi.");
-    error.status = 503;
-    throw error;
-  }
   const catalogRows = await db.prepare("SELECT id, menu_json, available FROM menu_items").all();
   const catalog = catalogRows.results.map((row) => ({
     data: JSON.parse(row.menu_json),
@@ -339,13 +341,16 @@ async function createOrder(request, db, env) {
   const randomPart = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase();
   const orderNumber = `KK-${Date.now().toString(36).toUpperCase()}-${randomPart}`;
   const eventId = crypto.randomUUID();
+  const paymentMode = config.paymentMode === "automatic" && order.paymentMethod !== "cash"
+    ? "automatic"
+    : "manual";
   const statements = [
     db.prepare(`
       INSERT INTO orders (
         order_number, customer_name, customer_phone, service_mode, delivery_address,
-        delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, status,
+        delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, payment_method, status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       orderNumber,
       order.customerName,
@@ -358,6 +363,8 @@ async function createOrder(request, db, env) {
       order.shippingFee,
       order.platformFee,
       order.total,
+      "manual",
+      order.paymentMethod,
       STATUS.pending,
       now,
       now,
@@ -371,11 +378,15 @@ async function createOrder(request, db, env) {
   const savedOrder = {
     ...order,
     orderNumber,
-    paymentMode: "manual",
+    paymentMode,
     status: STATUS.pending,
     createdAt: now,
     manualQrisUrl: config.manualQrisUrl,
   };
+  let snap;
+  if (paymentMode === "automatic") {
+    snap = await createMidtransSnapToken(env, savedOrder);
+  }
   let notificationWarning;
   try {
     notificationWarning = (await notifyNewOrder(db, env, savedOrder)).warning;
@@ -385,6 +396,11 @@ async function createOrder(request, db, env) {
   }
   return json({
     ...savedOrder,
+    ...(snap ? {
+      snapToken: snap.snapToken,
+      snapRedirectUrl: snap.snapRedirectUrl,
+      snapJsUrl: midtransSnapJsUrl(env.MIDTRANS_IS_PRODUCTION === "true"),
+    } : {}),
     notificationWarning,
   }, 201);
 }
@@ -392,7 +408,7 @@ async function createOrder(request, db, env) {
 async function adminOrders(db, identity) {
   const rows = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, status,
+      delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, payment_method, status,
       created_at, updated_at
     FROM orders ORDER BY created_at DESC LIMIT 100
   `).all();
@@ -409,6 +425,7 @@ async function adminOrders(db, identity) {
     ...(identity.role === "owner" ? { platformFee: row.platform_fee } : {}),
     total: row.total,
     paymentMode: row.payment_mode,
+    paymentMethod: row.payment_method || "qris",
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -631,6 +648,39 @@ async function answerTelegramCallback(env, callback, text) {
   });
 }
 
+async function midtransWebhook(request, db, env) {
+  if (!env.MIDTRANS_SERVER_KEY) {
+    return json({ error: "Midtrans belum dikonfigurasi." }, 503);
+  }
+  const notification = await readJson(request, 32_000);
+  if (!await verifyMidtransSignature(env.MIDTRANS_SERVER_KEY, notification)) {
+    return json({ error: "Signature tidak valid." }, 401);
+  }
+  const row = await db.prepare(`
+    SELECT order_number, total, status FROM orders WHERE order_number = ?
+  `).bind(notification.order_id).first();
+  if (!row) return json({ ok: true });
+  if (Number(notification.gross_amount) !== Number(row.total)) {
+    return json({ error: "Nominal pembayaran tidak cocok." }, 400);
+  }
+  const targetStatus = midtransStatus(notification.transaction_status, notification.fraud_status);
+  if (!targetStatus || row.status === targetStatus) return json({ ok: true });
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare(`
+      UPDATE orders
+      SET status = ?, midtrans_transaction_id = ?, midtrans_status = ?, updated_at = ?
+      WHERE order_number = ?
+    `).bind(targetStatus, notification.transaction_id || null, notification.transaction_status, now, row.order_number),
+    db.prepare(`
+      INSERT INTO order_events (id, order_number, old_status, new_status, actor, created_at)
+      VALUES (?, ?, ?, ?, 'midtrans', ?)
+    `).bind(crypto.randomUUID(), row.order_number, row.status, targetStatus, now),
+  ]);
+  await notifyOrderStatus(db, env, row.order_number, targetStatus);
+  return json({ ok: true });
+}
+
 async function telegramWebhook(request, db, env) {
   if (!secretsMatch(env.TELEGRAM_WEBHOOK_SECRET, request.headers.get("X-Telegram-Bot-Api-Secret-Token"))) {
     return json({ error: "Webhook tidak diizinkan." }, 401);
@@ -722,6 +772,9 @@ async function routeApi(request, env) {
   if (pathname === "/api/webhooks/telegram" && method === "POST") {
     return telegramWebhook(request, db, env);
   }
+  if (pathname === "/api/webhooks/midtrans" && method === "POST") {
+    return midtransWebhook(request, db, env);
+  }
   if (pathname === "/api/menu" && method === "GET") return publicMenu(db);
 
   if (pathname === "/api/orders" && method === "POST") {
@@ -785,11 +838,13 @@ async function routeApi(request, env) {
       const updatedAt = new Date().toISOString();
       const result = await db.prepare(`
         UPDATE admin_accounts
-        SET password_salt = ?, password_hash = ?, session_version = session_version + 1, updated_at = ?
+        SET password_salt = ?, password_hash = ?, password_iterations = ?,
+          session_version = session_version + 1, updated_at = ?
         WHERE username = ? AND role = 'owner' AND session_version = ?
       `).bind(
         record.salt,
         record.hash,
+        record.iterations,
         updatedAt,
         access.identity.username,
         access.identity.sessionVersion,
@@ -817,15 +872,16 @@ async function routeApi(request, env) {
       const now = new Date().toISOString();
       await db.prepare(`
         INSERT INTO admin_accounts (
-          username, role, password_salt, password_hash, session_version, enabled, created_at, updated_at
-        ) VALUES ('operasional', 'operator', ?, ?, 0, 1, ?, ?)
+          username, role, password_salt, password_hash, password_iterations, session_version, enabled, created_at, updated_at
+        ) VALUES ('operasional', 'operator', ?, ?, ?, 0, 1, ?, ?)
         ON CONFLICT(role) DO UPDATE SET
           password_salt = excluded.password_salt,
           password_hash = excluded.password_hash,
+          password_iterations = excluded.password_iterations,
           session_version = admin_accounts.session_version + 1,
           enabled = 1,
           updated_at = excluded.updated_at
-      `).bind(record.salt, record.hash, now, now).run();
+      `).bind(record.salt, record.hash, record.iterations, now, now).run();
       return json({ username: "operasional" });
     }
     if (adminPath === "/orders" && method === "GET") return adminOrders(db, access.identity);
