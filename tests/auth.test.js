@@ -42,6 +42,7 @@ const legacyPasswordRecord = await createLegacyPasswordRecord(env.ADMIN_PASSWORD
 class MemoryAdminDb {
   constructor({
     initialized = false,
+    developer = false,
     operator = false,
     ownerPasswordRecord = passwordRecord,
     operatorPasswordRecord = passwordRecord,
@@ -52,7 +53,7 @@ class MemoryAdminDb {
     if (initialized) {
       this.accounts.set(env.ADMIN_USERNAME, {
         username: env.ADMIN_USERNAME,
-        role: "owner",
+        role: developer ? "developer" : "owner",
         password_salt: ownerPasswordRecord.salt,
         password_hash: ownerPasswordRecord.hash,
         password_iterations: ownerPasswordRecord.iterations,
@@ -109,19 +110,42 @@ class MemoryAdminDb {
       const account = [...this.accounts.values()].find((item) => item.role === "operator");
       return account ? { enabled: account.enabled } : null;
     }
+    if (query.includes("FROM admin_accounts WHERE role = 'owner'")) {
+      const account = [...this.accounts.values()].find((item) => item.role === "owner");
+      return account ? { username: account.username, enabled: account.enabled } : null;
+    }
     return null;
   }
 
   async run(query, values) {
     if (query.includes("UPDATE admin_accounts")) {
-      const [salt, hash, iterations, updatedAt, username, sessionVersion] = values;
+      const [salt, hash, iterations, updatedAt, username, role, sessionVersion] = values;
       const account = this.accounts.get(username);
-      if (!account || account.session_version !== sessionVersion) return { meta: { changes: 0 } };
+      if (!account || account.role !== role || account.session_version !== sessionVersion) {
+        return { meta: { changes: 0 } };
+      }
       Object.assign(account, {
         password_salt: salt,
         password_hash: hash,
         password_iterations: iterations,
         session_version: account.session_version + 1,
+        updated_at: updatedAt,
+      });
+      return { meta: { changes: 1 } };
+    }
+    if (query.includes("INSERT INTO admin_accounts") && query.includes("'owner'")) {
+      const [username, salt, hash, iterations, createdAt, updatedAt] = values;
+      const previous = [...this.accounts.values()].find((item) => item.role === "owner");
+      if (previous && previous.username !== username) this.accounts.delete(previous.username);
+      this.accounts.set(username, {
+        username,
+        role: "owner",
+        password_salt: salt,
+        password_hash: hash,
+        password_iterations: iterations,
+        session_version: previous ? previous.session_version + 1 : 0,
+        enabled: 1,
+        created_at: previous?.created_at || createdAt,
         updated_at: updatedAt,
       });
       return { meta: { changes: 1 } };
@@ -151,12 +175,12 @@ class MemoryAdminDb {
   }
 
   async batch(statements) {
-    const createOwner = statements[0];
-    if (!this.authInitialized && ![...this.accounts.values()].some((item) => item.role === "owner")) {
-      const [username, salt, hash, iterations, createdAt, updatedAt] = createOwner.values;
+    const createDeveloper = statements[0];
+    if (!this.authInitialized && ![...this.accounts.values()].some((item) => item.role === "developer")) {
+      const [username, salt, hash, iterations, createdAt, updatedAt] = createDeveloper.values;
       this.accounts.set(username, {
         username,
-        role: "owner",
+        role: "developer",
         password_salt: salt,
         password_hash: hash,
         password_iterations: iterations,
@@ -166,7 +190,7 @@ class MemoryAdminDb {
         updated_at: updatedAt,
       });
     }
-    if ([...this.accounts.values()].some((item) => item.role === "owner")) this.authInitialized = true;
+    if ([...this.accounts.values()].some((item) => item.role === "developer")) this.authInitialized = true;
     return [];
   }
 }
@@ -182,10 +206,10 @@ function cookiePair(setCookie) {
   return setCookie.split(";", 1)[0];
 }
 
-test("kredensial bootstrap membuat akun Owner dengan hash di D1, sekali saja", async () => {
+test("kredensial bootstrap membuat akun Developer dengan hash di D1, sekali saja", async () => {
   const db = new MemoryAdminDb();
   const identity = await verifyAdminCredentials(db, env.ADMIN_USERNAME, env.ADMIN_PASSWORD, env);
-  assert.deepEqual(identity, { username: "kedai-admin", role: "owner", sessionVersion: 0 });
+  assert.deepEqual(identity, { username: "kedai-admin", role: "developer", sessionVersion: 0 });
   assert.equal(db.authInitialized, true);
   assert.notEqual(db.accounts.get("kedai-admin").password_hash, env.ADMIN_PASSWORD);
   assert.equal(db.accounts.get("kedai-admin").password_iterations, 100_000);
@@ -203,7 +227,7 @@ test("login tetap memverifikasi hash akun lama dengan jumlah iterasi tersimpan",
   assert.equal(identity.username, env.ADMIN_USERNAME);
 });
 
-test("bootstrap ditolak jika konfigurasi Owner belum memenuhi kebijakan password", async () => {
+test("bootstrap ditolak jika konfigurasi Developer belum memenuhi kebijakan password", async () => {
   const db = new MemoryAdminDb();
   await assert.rejects(
     verifyAdminCredentials(db, "kedai-admin", "a-valid-password-long-enough", {
@@ -232,7 +256,7 @@ test("cookie sesi bertanda tangan terikat ke akun dan session version", async ()
   assert.equal(revoked.response.status, 401);
 });
 
-test("login awal memakai bootstrap dan menerbitkan sesi Owner", async () => {
+test("login awal memakai bootstrap dan menerbitkan sesi Developer", async () => {
   const db = new MemoryAdminDb();
   const response = await worker.fetch(new Request("https://kedai.test/api/admin/login", {
     method: "POST",
@@ -241,11 +265,58 @@ test("login awal memakai bootstrap dan menerbitkan sesi Owner", async () => {
       "content-type": "application/json",
       "CF-Connecting-IP": "192.0.2.10",
     },
-    body: JSON.stringify({ username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD, expectedRole: "owner" }),
+    body: JSON.stringify({ username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD, expectedRole: "developer" }),
   }), { ...env, DB: db });
   assert.equal(response.status, 200);
   assert.match(response.headers.get("set-cookie"), /HttpOnly/);
   assert.equal(db.authInitialized, true);
+});
+
+test("Developer membuat akun Owner baru dan role Owner login terpisah", async () => {
+  const db = new MemoryAdminDb({ initialized: true, developer: true });
+  const developerCookie = cookiePair(await createAdminSessionCookie({
+    username: env.ADMIN_USERNAME,
+    role: "developer",
+    sessionVersion: 0,
+  }, new Request("https://kedai.test/"), env));
+  const response = await worker.fetch(requestWithCookie("/api/admin/owner/account", developerCookie, {
+    method: "PUT",
+    headers: { origin: "https://kedai.test", "content-type": "application/json" },
+    body: JSON.stringify({
+      username: "pemilik-kedai",
+      newPassword: "a-secure-owner-password-long-enough",
+    }),
+  }), { ...env, DB: db });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { username: "pemilik-kedai", configured: true });
+  assert.equal(db.accounts.get("pemilik-kedai").role, "owner");
+  const session = await worker.fetch(requestWithCookie("/api/admin/session", developerCookie, {
+    method: "GET",
+  }), { ...env, DB: db });
+  assert.deepEqual(await session.json(), {
+    username: env.ADMIN_USERNAME,
+    role: "developer",
+    operatorConfigured: false,
+    ownerConfigured: true,
+    ownerUsername: "pemilik-kedai",
+  });
+  const settings = await worker.fetch(requestWithCookie("/api/admin/settings", developerCookie), { ...env, DB: db });
+  assert.equal(settings.status, 200);
+
+  const ownerLogin = await worker.fetch(new Request("https://kedai.test/api/admin/login", {
+    method: "POST",
+    headers: {
+      origin: "https://kedai.test",
+      "content-type": "application/json",
+      "CF-Connecting-IP": "192.0.2.12",
+    },
+    body: JSON.stringify({
+      username: "pemilik-kedai",
+      password: "a-secure-owner-password-long-enough",
+      expectedRole: "owner",
+    }),
+  }), { ...env, DB: db });
+  assert.equal(ownerLogin.status, 200);
 });
 
 test("login membatasi percobaan per alamat IP", async () => {
@@ -284,6 +355,12 @@ test("akun Operasional tidak dapat mengakses ringkasan omzet atau pengaturan", a
   assert.equal(summary.status, 403);
   const settings = await worker.fetch(requestWithCookie("/api/admin/settings", cookie), { ...env, DB: db });
   assert.equal(settings.status, 403);
+  const ownerAccount = await worker.fetch(requestWithCookie("/api/admin/owner/account", cookie, {
+    method: "PUT",
+    headers: { origin: "https://kedai.test", "content-type": "application/json" },
+    body: JSON.stringify({ username: "pemilik-kedai", newPassword: "a-secure-owner-password-long-enough" }),
+  }), { ...env, DB: db });
+  assert.equal(ownerAccount.status, 403);
 });
 
 test("Owner dapat mengganti password dan sesi lama langsung dicabut", async () => {

@@ -38,6 +38,8 @@ function Admin() {
   const [identity, setIdentity] = useState(null);
   const [loginRole, setLoginRole] = useState("");
   const [operatorConfigured, setOperatorConfigured] = useState(false);
+  const [ownerConfigured, setOwnerConfigured] = useState(false);
+  const [ownerUsername, setOwnerUsername] = useState("");
   const [menu, setMenu] = useState([]);
   const [store, setStore] = useState(null);
   const [telegram, setTelegram] = useState(null);
@@ -70,7 +72,7 @@ function Admin() {
       let nextStore = null;
       let nextSummary = null;
       let nextTelegram = null;
-      if (nextIdentity.role === "owner") {
+      if (["developer", "owner"].includes(nextIdentity.role)) {
         [nextMenu, nextStore, nextSummary, nextTelegram] = await Promise.all([
           api("/api/admin/menu"),
           api("/api/admin/settings"),
@@ -80,6 +82,8 @@ function Admin() {
       }
       setIdentity(nextIdentity);
       setOperatorConfigured(nextIdentity.operatorConfigured);
+      setOwnerConfigured(nextIdentity.ownerConfigured || false);
+      setOwnerUsername(nextIdentity.ownerUsername || "");
       setOrders(nextOrders);
       setMenu(nextMenu);
       setStore(nextStore);
@@ -143,6 +147,8 @@ function Admin() {
       setSummary(null);
       setTelegram(null);
       setOperatorConfigured(false);
+      setOwnerConfigured(false);
+      setOwnerUsername("");
       setLoginRole("");
       setNotice("Berhasil keluar dari dashboard.");
     } catch (logoutError) {
@@ -170,7 +176,7 @@ function Admin() {
     }
   }
 
-  async function changeOwnerPassword(event) {
+  async function changeOwnPassword(event) {
     event.preventDefault();
     setError("");
     setNotice("");
@@ -185,10 +191,33 @@ function Admin() {
         }),
       });
       form.reset();
-      setNotice("Kata sandi Owner berhasil diubah.");
+      setNotice(`Kata sandi ${identity.role === "developer" ? "Developer" : "Owner"} berhasil diubah.`);
       setError("");
     } catch (passwordError) {
       setError(passwordError.message);
+    }
+  }
+
+  async function saveOwnerAccount(event) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    try {
+      const result = await api("/api/admin/owner/account", {
+        method: "PUT",
+        body: JSON.stringify({
+          username: formData.get("ownerUsername"),
+          newPassword: formData.get("ownerPassword"),
+        }),
+      });
+      setOwnerUsername(result.username);
+      setOwnerConfigured(true);
+      form.reset();
+      setNotice("Akun Owner berhasil disimpan. Gunakan username dan password baru untuk login Owner.");
+    } catch (accountError) {
+      setError(accountError.message);
     }
   }
 
@@ -311,18 +340,35 @@ function Admin() {
           <div>
             <a href="/" className="text-sm font-bold text-[#8136be]">← Kembali ke website</a>
             <h1 className="mt-4 text-2xl font-black text-[#37251f]">
-              {loginRole === "owner" ? "Login Owner" : loginRole === "operator" ? "Login Operasional" : "Login dashboard"}
+              {loginRole === "developer"
+                ? "Login Developer"
+                : loginRole === "owner"
+                  ? "Login Owner"
+                  : loginRole === "operator"
+                    ? "Login Operasional"
+                    : "Login dashboard"}
             </h1>
             <p className="mt-1 text-sm text-stone-600">
-              {loginRole === "owner"
-                ? "Masukkan akun Owner untuk membuka laporan dan pengaturan."
-                : loginRole === "operator"
-                  ? "Masukkan akun Operasional untuk mengelola pesanan."
-                  : "Masuk dengan akun Owner atau Operasional."}
+              {loginRole === "developer"
+                ? "Masukkan akun Developer untuk mengelola seluruh dashboard."
+                : loginRole === "owner"
+                  ? "Masukkan akun Owner untuk membuka laporan dan pengaturan."
+                  : loginRole === "operator"
+                    ? "Masukkan akun Operasional untuk mengelola pesanan."
+                    : "Masuk dengan akun Developer, Owner, atau Operasional."}
             </p>
           </div>
           {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{error}</p>}
           {notice && <p role="status" className="rounded-xl bg-green-50 p-3 text-sm font-bold text-green-800">{notice}</p>}
+          <label className="block text-sm font-bold">
+            Jenis dashboard
+            <select value={loginRole} onChange={(event) => setLoginRole(event.target.value)} className="mt-2 w-full rounded-lg border border-stone-300 bg-white p-3 font-normal">
+              <option value="">Pilih otomatis dari akun</option>
+              <option value="developer">Developer</option>
+              <option value="owner">Owner</option>
+              <option value="operator">Operasional</option>
+            </select>
+          </label>
           <label className="block text-sm font-bold">
             Nama pengguna
             <input name="username" autoComplete="username" required maxLength="100" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
@@ -334,11 +380,6 @@ function Admin() {
           <button disabled={loggingIn} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white disabled:opacity-60">
             {loggingIn ? "Memeriksa..." : "Masuk"}
           </button>
-          {loginRole && (
-            <button type="button" onClick={() => setLoginRole("")} className="w-full text-sm font-bold text-[#8136be]">
-              Pilih login lain
-            </button>
-          )}
         </form>
       </main>
     );
@@ -350,7 +391,9 @@ function Admin() {
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <a href="/" className="text-sm font-bold text-[#8136be]">← Kembali ke website</a>
-            <h1 className="mt-2 text-3xl font-black text-[#37251f]">Admin Kedai KotaKu</h1>
+            <h1 className="mt-2 text-3xl font-black text-[#37251f]">
+              Dashboard {identity?.role === "developer" ? "Developer" : identity?.role === "owner" ? "Owner" : "Operasional"}
+            </h1>
             <p className="mt-1 text-sm text-stone-600">Sesi login admin aman dan berakhir otomatis setelah 12 jam.</p>
           </div>
           <div className="flex gap-2">
@@ -375,7 +418,7 @@ function Admin() {
           </div>
         )}
 
-        {identity?.role === "owner" && summary && (
+        {["developer", "owner"].includes(identity?.role) && summary && (
           <section className="mt-6 grid gap-4 sm:grid-cols-3" aria-label="Ringkasan hari ini">
             <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
               <p className="text-sm font-bold text-stone-500">Pesanan hari ini · {summary.date}</p>
@@ -393,7 +436,7 @@ function Admin() {
         )}
 
         <nav className="mt-7 flex gap-2 overflow-x-auto border-b border-stone-200" aria-label="Menu admin">
-          {(identity?.role === "owner" ? tabs : ["Pesanan"]).map((tab) => (
+          {(["developer", "owner"].includes(identity?.role) ? tabs : ["Pesanan"]).map((tab) => (
             <button key={tab} onClick={() => setActiveTab(tab)} className={`border-b-2 px-4 py-3 font-bold ${activeTab === tab ? "border-[#e7007d] text-[#e7007d]" : "border-transparent text-stone-500"}`}>
               {tab}
             </button>
@@ -459,7 +502,7 @@ function Admin() {
                           </li>
                         ))}
                       </ul>
-                      {identity?.role === "owner" && (
+                      {["developer", "owner"].includes(identity?.role) && (
                         <p className="mt-3 text-right text-sm text-stone-500">Termasuk biaya layanan {formatRupiah(order.platformFee || 500)}</p>
                       )}
                       <p className="mt-1 text-right text-lg font-black">{formatRupiah(order.total)}</p>
@@ -505,10 +548,34 @@ function Admin() {
 
             {activeTab === "Pengaturan" && (
               <section className="mt-6 grid max-w-3xl gap-5">
-                <form onSubmit={changeOwnerPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+                {identity?.role === "developer" && (
+                  <form onSubmit={saveOwnerAccount} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+                    <div>
+                      <h2 className="text-xl font-black">Akun Owner</h2>
+                      <p className="mt-1 text-sm text-stone-600">
+                        {ownerConfigured
+                          ? `Username Owner saat ini: ${ownerUsername}. Menyimpan ulang akan mengganti username atau password serta mencabut sesi Owner lama.`
+                          : "Buat akun Owner baru. Akun ini diperlukan agar dashboard laporan dan pengaturan memiliki login tersendiri."}
+                      </p>
+                    </div>
+                    <label className="block text-sm font-bold">
+                      Username Owner
+                      <input name="ownerUsername" value={ownerUsername} onChange={(event) => setOwnerUsername(event.target.value)} required maxLength="100" autoComplete="username" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                    </label>
+                    <label className="block text-sm font-bold">
+                      Password Owner baru (minimal 16 karakter)
+                      <input name="ownerPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                    </label>
+                    <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">
+                      {ownerConfigured ? "Simpan akun Owner" : "Buat akun Owner"}
+                    </button>
+                  </form>
+                )}
+
+                <form onSubmit={changeOwnPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
                   <div>
-                    <h2 className="text-xl font-black">Password Owner</h2>
-                    <p className="mt-1 text-sm text-stone-600">Password baru akan mengakhiri sesi lama untuk akun Owner.</p>
+                    <h2 className="text-xl font-black">Password {identity?.role === "developer" ? "Developer" : "Owner"}</h2>
+                    <p className="mt-1 text-sm text-stone-600">Password baru akan mengakhiri sesi lama untuk akun ini.</p>
                   </div>
                   <label className="block text-sm font-bold">
                     Password saat ini
@@ -518,7 +585,9 @@ function Admin() {
                     Password baru (minimal 16 karakter)
                     <input name="newPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
                   </label>
-                  <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Ganti password Owner</button>
+                  <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">
+                    Ganti password {identity?.role === "developer" ? "Developer" : "Owner"}
+                  </button>
                 </form>
 
                 <form onSubmit={saveOperatorPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">

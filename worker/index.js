@@ -25,6 +25,7 @@ import {
 
 const orderWindowSeconds = 600;
 const orderLimitPerWindow = 5;
+const privilegedAdminRoles = new Set(["developer", "owner"]);
 
 const defaultStoreConfig = {
   ordersOpen: true,
@@ -228,7 +229,7 @@ async function loginAdmin(request, db, env) {
     || body.username.length > 100
     || typeof body.password !== "string"
     || body.password.length > 200
-    || (body.expectedRole !== undefined && !["owner", "operator"].includes(body.expectedRole))
+    || (body.expectedRole !== undefined && !["developer", "owner", "operator"].includes(body.expectedRole))
   ) {
     return json({ error: "Nama pengguna atau kata sandi salah." }, 401);
   }
@@ -433,7 +434,7 @@ async function adminOrders(db, identity) {
     items: JSON.parse(row.items_json),
     subtotal: row.subtotal,
     shippingFee: row.shipping_fee,
-    ...(identity.role === "owner" ? { platformFee: row.platform_fee } : {}),
+    ...(privilegedAdminRoles.has(identity.role) ? { platformFee: row.platform_fee } : {}),
     total: row.total,
     paymentMode: row.is_midtrans === 1 ? "automatic" : row.payment_mode,
     paymentMethod: row.payment_method || "qris",
@@ -882,7 +883,7 @@ async function routeApi(request, env) {
     const access = await requireAdmin(request, env, db);
     if (access.response) return access.response;
     const adminPath = pathname.slice("/api/admin".length);
-    const ownerOnlyPath = [
+    const privilegedOnlyPath = [
       "/summary/today",
       "/telegram/roles",
       "/telegram/setup",
@@ -890,23 +891,29 @@ async function routeApi(request, env) {
       "/menu",
     ].includes(adminPath)
       || adminPath.startsWith("/menu/");
-    if (ownerOnlyPath && access.identity.role !== "owner") {
-      return json({ error: "Fitur ini hanya tersedia untuk owner." }, 403);
+    if (privilegedOnlyPath && !privilegedAdminRoles.has(access.identity.role)) {
+      return json({ error: "Fitur ini hanya tersedia untuk Developer atau Owner." }, 403);
     }
 
     if (adminPath === "/session" && method === "GET") {
-      const operator = access.identity.role === "owner"
+      const operator = privilegedAdminRoles.has(access.identity.role)
         ? await db.prepare("SELECT enabled FROM admin_accounts WHERE role = 'operator'").first()
         : null;
-      return json({
+      const session = {
         username: access.identity.username,
         role: access.identity.role,
         operatorConfigured: operator?.enabled === 1,
-      });
+      };
+      if (access.identity.role === "developer") {
+        const owner = await db.prepare("SELECT username, enabled FROM admin_accounts WHERE role = 'owner'").first();
+        session.ownerConfigured = owner?.enabled === 1;
+        session.ownerUsername = owner?.username || "";
+      }
+      return json(session);
     }
     if (adminPath === "/password" && method === "POST") {
-      if (access.identity.role !== "owner") {
-        return json({ error: "Fitur ini hanya tersedia untuk owner." }, 403);
+      if (!privilegedAdminRoles.has(access.identity.role)) {
+        return json({ error: "Fitur ini hanya tersedia untuk Developer atau Owner." }, 403);
       }
       const body = await readJson(request, 5_000);
       const owner = await verifyAdminCredentials(
@@ -914,7 +921,7 @@ async function routeApi(request, env) {
         access.identity.username,
         body.currentPassword,
         env,
-        "owner",
+        access.identity.role,
       );
       if (!owner) return json({ error: "Kata sandi saat ini salah." }, 401);
       if (body.newPassword === env.ADMIN_SESSION_SECRET) {
@@ -926,13 +933,14 @@ async function routeApi(request, env) {
         UPDATE admin_accounts
         SET password_salt = ?, password_hash = ?, password_iterations = ?,
           session_version = session_version + 1, updated_at = ?
-        WHERE username = ? AND role = 'owner' AND session_version = ?
+        WHERE username = ? AND role = ? AND session_version = ?
       `).bind(
         record.salt,
         record.hash,
         record.iterations,
         updatedAt,
         access.identity.username,
+        access.identity.role,
         access.identity.sessionVersion,
       ).run();
       if (!result.meta.changes) {
@@ -946,9 +954,42 @@ async function routeApi(request, env) {
       }, request, env));
       return new Response(response.body, { status: response.status, headers });
     }
+    if (adminPath === "/owner/account" && method === "PUT") {
+      if (access.identity.role !== "developer") {
+        return json({ error: "Hanya Developer yang dapat mengatur akun Owner." }, 403);
+      }
+      const body = await readJson(request, 5_000);
+      const username = typeof body.username === "string" ? body.username.trim() : "";
+      if (!username || username.length > 100 || username.toLowerCase() === "operasional") {
+        return json({ error: "Username Owner tidak valid." }, 400);
+      }
+      if (typeof body.newPassword !== "string" || body.newPassword === env.ADMIN_SESSION_SECRET) {
+        return json({ error: "Password Owner tidak valid atau harus berbeda dari secret sesi." }, 400);
+      }
+      const existing = await db.prepare("SELECT role FROM admin_accounts WHERE username = ?").bind(username).first();
+      if (existing && existing.role !== "owner") {
+        return json({ error: "Username tersebut sudah dipakai akun lain." }, 409);
+      }
+      const record = await createPasswordRecord(body.newPassword);
+      const now = new Date().toISOString();
+      await db.prepare(`
+        INSERT INTO admin_accounts (
+          username, role, password_salt, password_hash, password_iterations, session_version, enabled, created_at, updated_at
+        ) VALUES (?, 'owner', ?, ?, ?, 0, 1, ?, ?)
+        ON CONFLICT(role) DO UPDATE SET
+          username = excluded.username,
+          password_salt = excluded.password_salt,
+          password_hash = excluded.password_hash,
+          password_iterations = excluded.password_iterations,
+          session_version = admin_accounts.session_version + 1,
+          enabled = 1,
+          updated_at = excluded.updated_at
+      `).bind(username, record.salt, record.hash, record.iterations, now, now).run();
+      return json({ username, configured: true });
+    }
     if (adminPath === "/operator/password" && method === "PUT") {
-      if (access.identity.role !== "owner") {
-        return json({ error: "Fitur ini hanya tersedia untuk owner." }, 403);
+      if (!privilegedAdminRoles.has(access.identity.role)) {
+        return json({ error: "Fitur ini hanya tersedia untuk Developer atau Owner." }, 403);
       }
       const body = await readJson(request, 5_000);
       if (body.newPassword === env.ADMIN_SESSION_SECRET) {

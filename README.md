@@ -61,23 +61,24 @@ Ringkasan admin berasal dari data D1 lokal, bukan Google, sehingga tidak membeba
 
 ### Login dashboard admin tanpa Cloudflare Access
 
-Dashboard memakai autentikasi aplikasi di Worker, bukan Cloudflare Access. Akun Owner dan Operasional disimpan di D1 dengan hash password PBKDF2; tidak ada password plaintext di database. Owner melihat ringkasan omzet dan fee. Akun Operasional bersama dapat melihat detail pesanan dan mengubah status, tetapi tidak dapat melihat ringkasan omzet, fee per pesanan, menu, atau pengaturan.
+Dashboard memakai autentikasi aplikasi di Worker, bukan Cloudflare Access. Akun Developer, Owner, dan Operasional disimpan di D1 dengan hash password PBKDF2; tidak ada password plaintext di database. Developer memiliki akses penuh dan menyiapkan akun Owner. Owner melihat ringkasan omzet dan fee serta mengelola pengaturan. Akun Operasional bersama dapat melihat detail pesanan dan mengubah status, tetapi tidak dapat melihat ringkasan omzet, fee per pesanan, menu, atau pengaturan.
 
 1. Di dashboard Cloudflare, buka **Workers & Pages** → Worker **kedai-kotaku** → **Settings** → **Variables and Secrets**.
-2. Untuk bootstrap Owner pertama, tambahkan `ADMIN_USERNAME` dan `ADMIN_PASSWORD` sebagai **secrets**. Username tidak boleh kosong atau `operasional`; password harus 16–200 karakter.
-3. Tambahkan `ADMIN_SESSION_SECRET` sebagai **secret** acak minimal 32 karakter dan berbeda dari password Owner. Nilai ini tetap diperlukan untuk menandatangani cookie sesi.
-4. Pastikan binding D1 bernama `DB` tersedia dan terapkan migration remote sebelum menggunakan Worker: `npm run db:migrate:remote`.
-5. Deploy Worker, lalu login pertama kali dengan `ADMIN_USERNAME` dan `ADMIN_PASSWORD` untuk membuat akun Owner di D1.
-6. Di tab **Pengaturan**, Owner dapat mengganti password Owner dan membuat/mengganti password akun Operasional bersama. Username Operasional adalah `operasional`.
-7. Setelah Owner berhasil dibuat, hapus secret bootstrap `ADMIN_USERNAME` dan `ADMIN_PASSWORD` dari Worker. Akun yang tersimpan di D1 tetap digunakan. Jangan hapus `ADMIN_SESSION_SECRET`.
+2. Untuk Developer pertama, tambahkan `ADMIN_USERNAME` dan `ADMIN_PASSWORD` sebagai **secrets**. Username tidak boleh kosong atau `operasional`; password harus 16–200 karakter.
+3. Tambahkan `ADMIN_SESSION_SECRET` sebagai **secret** acak minimal 32 karakter dan berbeda dari password Developer. Nilai ini tetap diperlukan untuk menandatangani cookie sesi.
+4. Pastikan binding D1 bernama `DB` tersedia dan buat backup database sebelum migrasi.
+5. Deploy Worker versi baru, lalu jalankan `npm run db:migrate:remote`. Migration `0012` mengubah akun Owner lama menjadi Developer dengan username dan password yang sama; akun Operasional tetap dipertahankan.
+6. Login kembali memakai kredensial admin lama sebagai Developer. Pada database baru, login bootstrap membuat Developer pertama.
+7. Developer membuat username dan password Owner di tab **Pengaturan**. Owner kemudian dapat mengganti passwordnya dan membuat/mengganti password akun Operasional bersama. Username Operasional adalah `operasional`.
+8. Setelah Developer berhasil dibuat, hapus secret bootstrap `ADMIN_USERNAME` dan `ADMIN_PASSWORD` dari Worker. Akun yang tersimpan di D1 tetap digunakan. Jangan hapus `ADMIN_SESSION_SECRET`.
 
-Tombol **Omzet Owner** pada sesi Operasional mengakhiri sesi bersama dan meminta login Owner secara terpisah. API juga memeriksa role di server; menyembunyikan tombol saja tidak menjadi pembatas akses. Semua pegawai yang memakai akun bersama tercatat sebagai `operasional`, bukan nama orangnya; ganti password bersama jika pegawai tidak lagi berwenang. Tidak ada akun developer di aplikasi. Cookie login `HttpOnly`, `SameSite=Strict`, ditandatangani, dan berakhir otomatis setelah 12 jam. Mengganti password mencabut sesi lama. Jangan simpan kredensial di source code, commit, atau variabel frontend.
+Tombol **Omzet Owner** pada sesi Operasional mengakhiri sesi bersama dan meminta login Owner secara terpisah. API juga memeriksa role di server; menyembunyikan tombol saja tidak menjadi pembatas akses. Semua pegawai yang memakai akun bersama tercatat sebagai `operasional`, bukan nama orangnya; ganti password bersama jika pegawai tidak lagi berwenang. Cookie login `HttpOnly`, `SameSite=Strict`, ditandatangani, dan berakhir otomatis setelah 12 jam. Mengganti password mencabut sesi lama. Jangan simpan kredensial di source code, commit, atau variabel frontend.
 
-Jika database D1 di-reset sebelum Owner pertama dibuat, bootstrap harus disiapkan kembali melalui Worker secrets. Setelah bootstrap, kredensial yang dipakai untuk login tersimpan sebagai hash di D1.
+Jika database D1 di-reset sebelum Developer pertama dibuat, bootstrap harus disiapkan kembali melalui Worker secrets. Setelah bootstrap, kredensial yang dipakai untuk login tersimpan sebagai hash di D1.
 
-Untuk pengembangan lokal, Worker membaca `.dev.vars` melalui Wrangler; `.env.local` hanya untuk Vite dan tidak mengatur environment Worker. Jalankan `npm run dev:worker` (bukan hanya `npm run dev`) agar API Worker aktif. Salin `.dev.vars.example` menjadi `.dev.vars`, lalu isi nilai bootstrap Owner dan secret:
+Untuk pengembangan lokal, Worker membaca `.dev.vars` melalui Wrangler; `.env.local` hanya untuk Vite dan tidak mengatur environment Worker. Jalankan `npm run dev:worker` (bukan hanya `npm run dev`) agar API Worker aktif. Salin `.dev.vars.example` menjadi `.dev.vars`, lalu isi nilai bootstrap Developer dan secret:
 
-- Bootstrap Owner pertama: `ADMIN_USERNAME`, `ADMIN_PASSWORD`; setelah akun tersimpan, keduanya boleh dihapus dari `.dev.vars`.
+- Bootstrap Developer pertama: `ADMIN_USERNAME`, `ADMIN_PASSWORD`; setelah akun tersimpan, keduanya boleh dihapus dari `.dev.vars`.
 - Wajib terus tersedia: `ADMIN_SESSION_SECRET` (acak, minimal 32 karakter, berbeda dari password).
 - Wajib untuk pembuatan pesanan: `ORDER_RATE_LIMIT_SECRET`.
 - Untuk Midtrans Sandbox: `MIDTRANS_CLIENT_KEY`, `MIDTRANS_SERVER_KEY`, dan `MIDTRANS_IS_PRODUCTION=false`. Client Key berasal dari Sandbox > Settings > Access Keys; gunakan pasangan key Production dan `true` hanya saat benar-benar beralih ke Production.
@@ -90,7 +91,7 @@ Variabel `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, dan `VITE_RESTAURANT_SLU
 1. Salin `.dev.vars.example` menjadi `.dev.vars`, isi konfigurasi lokal yang diperlukan, lalu jangan commit `.dev.vars`.
 2. Buat database D1 dengan nama `kedai-kotaku`; masukkan ID database ke `wrangler.jsonc`.
 3. Terapkan migration lokal dengan `npm run db:migrate:local`, lalu jalankan `npm run build` dan `npm run dev:worker`.
-4. Isi `ADMIN_USERNAME`, `ADMIN_PASSWORD`, dan `ADMIN_SESSION_SECRET` di `.dev.vars` sebelum login Owner pertama. Di produksi, tambahkan ketiganya sebagai Worker secrets; hapus dua secret bootstrap setelah akun Owner dibuat. API memvalidasi role sesi di server.
+4. Isi `ADMIN_USERNAME`, `ADMIN_PASSWORD`, dan `ADMIN_SESSION_SECRET` di `.dev.vars` sebelum login Developer pertama. Di produksi, tambahkan ketiganya sebagai Worker secrets; hapus dua secret bootstrap setelah akun Developer dibuat. API memvalidasi role sesi di server.
 5. Atur secret `ORDER_RATE_LIMIT_SECRET` sebagai Worker secret (dan sebagai nilai lokal di `.dev.vars`). Atur URL gambar QRIS milik kedai dari Pengaturan admin. URL boleh dikosongkan sampai QRIS siap.
 6. Untuk notifikasi Telegram, buat bot melalui BotFather. Simpan `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_WEBHOOK_SECRET` sebagai Worker secrets (atau di `.dev.vars` lokal). Secret webhook harus berupa 1–256 karakter dari huruf, angka, `_`, atau `-`.
 7. Terapkan seluruh D1 migration, buka `/admin`, lalu kirim `/start` ke bot secara privat atau di grup untuk melihat Chat ID. Masukkan Chat ID admin di dashboard, simpan, lalu klik **Pasang / perbarui webhook** dari URL HTTPS.
@@ -109,7 +110,7 @@ npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 ```
 
-Sebelum deploy versi yang membutuhkan tabel akun admin, terapkan migration ke D1 produksi dengan `npm run db:migrate:remote`. Setelah deploy, login pertama dengan kredensial bootstrap untuk membuat akun Owner, lalu ganti password dari dashboard.
+Deploy Worker versi baru terlebih dahulu, lalu terapkan migration yang belum berjalan ke D1 produksi dengan `npm run db:migrate:remote`. Setelah itu, login dengan akun admin lama sebagai Developer, lalu buat akun Owner dari tab Pengaturan.
 
 Free Tier memiliki kuota dan dapat menolak operasi saat batas tercapai. Pantau kuota, buat backup data di luar D1 secara berkala, dan jangan mengandalkan layanan gratis sebagai SLA.
 

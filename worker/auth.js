@@ -107,7 +107,7 @@ function authNotInitialized() {
   return error;
 }
 
-async function bootstrapOwner(db, username, password, env) {
+async function bootstrapDeveloper(db, username, password, env) {
   const state = await db.prepare("SELECT id FROM admin_auth_state WHERE id = 1").first();
   if (state) return;
   if (!bootstrapCredentialsConfigured(env)) throw authNotInitialized();
@@ -123,14 +123,14 @@ async function bootstrapOwner(db, username, password, env) {
       INSERT INTO admin_accounts (
         username, role, password_salt, password_hash, password_iterations, session_version, enabled, created_at, updated_at
       )
-      SELECT ?, 'owner', ?, ?, ?, 0, 1, ?, ?
+      SELECT ?, 'developer', ?, ?, ?, 0, 1, ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM admin_auth_state WHERE id = 1)
-        AND NOT EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'owner')
+        AND NOT EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'developer')
       ON CONFLICT(role) DO NOTHING
     `).bind(env.ADMIN_USERNAME.trim(), record.salt, record.hash, record.iterations, now, now),
     db.prepare(`
       INSERT INTO admin_auth_state (id, initialized_at)
-      SELECT 1, ? WHERE EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'owner')
+      SELECT 1, ? WHERE EXISTS (SELECT 1 FROM admin_accounts WHERE role = 'developer')
       ON CONFLICT(id) DO NOTHING
     `).bind(now),
   ]);
@@ -145,7 +145,7 @@ export async function verifyAdminCredentials(db, username, password, env, expect
   requireSessionSecret(env);
   if (typeof username !== "string" || username.length > 100 || !passwordIsValid(password)) return null;
 
-  await bootstrapOwner(db, username, password, env);
+  await bootstrapDeveloper(db, username, password, env);
   const account = await db.prepare(`
     SELECT username, role, password_salt, password_hash, password_iterations, session_version, enabled
     FROM admin_accounts WHERE username = ?
@@ -239,7 +239,7 @@ async function getAdminIdentity(request, env, db) {
     !account
     || account.enabled !== 1
     || account.session_version !== claims.sessionVersion
-    || !["owner", "operator"].includes(account.role)
+    || !["developer", "owner", "operator"].includes(account.role)
   ) return null;
   return {
     username: account.username,
