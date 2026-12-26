@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { FaTrash } from "react-icons/fa";
 import settings from "../../data/Setting";
+import { deliveryHours, isDeliveryAvailableAt } from "../../lib/delivery-hours";
 import { createOrder } from "../../lib/orders";
 
 function Cart({
@@ -25,12 +26,14 @@ function Cart({
   const shippingFee = serviceMode === "antar" ? (deliveryLocation?.fee || 0) : 0;
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity), 0);
   const deliveryEligible = itemCount >= settings.minimumDeliveryItems;
+  const [currentTime, setCurrentTime] = useState(() => new Date());
+  const deliveryAvailable = isDeliveryAvailableAt(currentTime);
   const canSend = Boolean(
     customerName.trim()
       && customerPhone.trim()
       && items.length
       && serviceMode
-      && (serviceMode !== "antar" || (deliveryEligible && deliveryAddress.trim() && deliveryLocation)),
+      && (serviceMode !== "antar" || (deliveryAvailable && deliveryEligible && deliveryAddress.trim() && deliveryLocation)),
   );
   const order = useMemo(
     () => (canSend
@@ -56,6 +59,12 @@ function Cart({
   const activeOrderNumber = serverOrder?.orderNumber;
   const activeOrderPaymentMethod = serverOrder?.paymentMethod;
   const activeOrderStatus = serverOrder?.status;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const intervalId = window.setInterval(() => setCurrentTime(new Date()), 30_000);
+    return () => window.clearInterval(intervalId);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !activeOrderNumber || activeOrderPaymentMethod === "cash" || activeOrderStatus === "LUNAS" || activeOrderStatus === "SELESAI") {
@@ -111,6 +120,10 @@ function Cart({
 
   async function submitOrder() {
     if (!canSend || !order || submitting) return;
+    if (serviceMode === "antar" && !isDeliveryAvailableAt()) {
+      setErrorMessage(`Layanan antar hanya tersedia pukul ${deliveryHours.opensAt.slice(0, 2)}.00-${deliveryHours.closesAt.slice(0, 2)}.00 WIB.`);
+      return;
+    }
     setSubmitting(true);
     setErrorMessage("");
     try {
@@ -324,15 +337,23 @@ function Cart({
                       ["bawa-pulang", "Bawa pulang"],
                       ["antar", "Antar ke lokasi"],
                     ].map(([value, label]) => (
-                      <label key={value} className={`rounded-lg border p-3 text-center text-sm font-bold ${value === "antar" && !deliveryEligible ? "cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400" : "cursor-pointer text-stone-700"} ${serviceMode === value ? "border-[#e7007d] bg-pink-50 text-[#e7007d]" : "border-pink-200 bg-white"}`}>
-                        <input type="radio" name="service-mode" value={value} checked={serviceMode === value} disabled={value === "antar" && !deliveryEligible} onChange={() => onServiceModeChange(value)} className="mr-2" />
+                      <label key={value} className={`rounded-lg border p-3 text-center text-sm font-bold ${value === "antar" && (!deliveryEligible || !deliveryAvailable) ? "cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400" : "cursor-pointer text-stone-700"} ${serviceMode === value ? "border-[#e7007d] bg-pink-50 text-[#e7007d]" : "border-pink-200 bg-white"}`}>
+                        <input type="radio" name="service-mode" value={value} checked={serviceMode === value} disabled={value === "antar" && (!deliveryEligible || !deliveryAvailable)} onChange={() => onServiceModeChange(value)} className="mr-2" />
                         {label}
                       </label>
                     ))}
                   </div>
+                  <p className="mt-2 text-xs font-bold text-stone-600">
+                    Antar ke lokasi tersedia pukul {deliveryHours.opensAt.slice(0, 2)}.00-{deliveryHours.closesAt.slice(0, 2)}.00 WIB.
+                  </p>
                   {!deliveryEligible && (
                     <p className="mt-2 text-xs font-bold text-amber-700">
                       Layanan antar memerlukan minimal {settings.minimumDeliveryItems} item. Keranjang saat ini berisi {itemCount} item.
+                    </p>
+                  )}
+                  {!deliveryAvailable && (
+                    <p role="status" className="mt-2 text-xs font-bold text-amber-700">
+                      Layanan antar sedang tidak tersedia. Silakan pilih layanan lain.
                     </p>
                   )}
                 </fieldset>

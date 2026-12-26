@@ -90,7 +90,7 @@ test("menolak menu habis, opsi palsu, jumlah tidak valid, dan data pemesan tidak
   );
 });
 
-test("memeriksa syarat layanan antar dan lokasi dari konfigurasi server", () => {
+test("membatasi layanan antar ke pukul 09.00-17.00 WIB dan memeriksa lokasi", () => {
   const input = {
     customerName: "Ana",
     customerPhone: "08123456789",
@@ -104,16 +104,32 @@ test("memeriksa syarat layanan antar dan lokasi dari konfigurasi server", () => 
       options: [{ groupId: "topping", valueLabel: "Boba" }],
     }],
   };
-  const order = calculateOrder(input, catalog, storeConfig);
+  const opensAt = new Date("2026-12-26T02:00:00.000Z");
+  const order = calculateOrder(input, catalog, storeConfig, opensAt);
   assert.equal(order.shippingFee, 5_000);
   assert.equal(order.platformFee, 1_000);
   assert.equal(order.total, 39_000);
+  assert.doesNotThrow(() => calculateOrder(
+    input,
+    catalog,
+    storeConfig,
+    new Date("2026-12-26T09:59:00.000Z"),
+  ));
+  for (const outsideDeliveryHours of [
+    new Date("2026-12-26T01:59:00.000Z"),
+    new Date("2026-12-26T10:00:00.000Z"),
+  ]) {
+    assert.throws(
+      () => calculateOrder(input, catalog, storeConfig, outsideDeliveryHours),
+      (error) => error.status === 400 && /09\.00-17\.00 WIB/.test(error.message),
+    );
+  }
   assert.throws(
-    () => calculateOrder({ ...input, items: [{ ...input.items[0], quantity: 2 }] }, catalog, storeConfig),
+    () => calculateOrder({ ...input, items: [{ ...input.items[0], quantity: 2 }] }, catalog, storeConfig, opensAt),
     (error) => error.status === 400,
   );
   assert.throws(
-    () => calculateOrder({ ...input, deliveryLocationId: "invalid" }, catalog, storeConfig),
+    () => calculateOrder({ ...input, deliveryLocationId: "invalid" }, catalog, storeConfig, opensAt),
     (error) => error.status === 400,
   );
 });

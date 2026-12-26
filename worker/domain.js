@@ -1,4 +1,5 @@
 import settings from "../src/data/Setting.js";
+import { isDeliveryAvailableAt } from "../src/lib/delivery-hours.js";
 
 const STATUS = Object.freeze({
   pending: "MENUNGGU_PEMBAYARAN",
@@ -66,7 +67,7 @@ function selectOptions(variant, requestedOptions) {
   return [...selectedByGroup.values()].flat();
 }
 
-export function calculateOrder(input, catalog, storeConfig) {
+export function calculateOrder(input, catalog, storeConfig, now = new Date()) {
   if (!input || !Array.isArray(input.items) || input.items.length < 1 || input.items.length > 40) {
     throw invalid("Keranjang tidak valid.");
   }
@@ -113,6 +114,9 @@ export function calculateOrder(input, catalog, storeConfig) {
   let deliveryLocation = "";
   let shippingFee = 0;
   if (serviceMode === "antar") {
+    if (!isDeliveryAvailableAt(now)) {
+      throw invalid("Layanan antar hanya tersedia pukul 09.00-17.00 WIB.");
+    }
     if (itemCount < storeConfig.minimumDeliveryItems) {
       throw invalid(`Layanan antar memerlukan minimal ${storeConfig.minimumDeliveryItems} item.`);
     }
