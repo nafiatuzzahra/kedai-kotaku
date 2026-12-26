@@ -406,6 +406,13 @@ async function createOrder(request, db, env) {
   }, 201);
 }
 
+async function publicOrderStatus(db, orderNumber) {
+  const row = await db.prepare("SELECT order_number, status FROM orders WHERE order_number = ?")
+    .bind(orderNumber).first();
+  if (!row) return json({ error: "Pesanan tidak ditemukan." }, 404);
+  return json({ orderNumber: row.order_number, status: row.status });
+}
+
 async function adminOrders(db, identity) {
   const rows = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
@@ -800,6 +807,11 @@ async function routeApi(request, env) {
     return midtransWebhook(request, db, env);
   }
   if (pathname === "/api/menu" && method === "GET") return publicMenu(db);
+
+  const publicOrderMatch = pathname.match(/^\/api\/orders\/([A-Z0-9-]+)$/);
+  if (publicOrderMatch && method === "GET") {
+    return publicOrderStatus(db, publicOrderMatch[1]);
+  }
 
   if (pathname === "/api/orders" && method === "POST") {
     const origin = request.headers.get("origin");

@@ -2,6 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker/index.js";
 
+test("endpoint publik mengembalikan hanya nomor dan status pesanan", async () => {
+  const db = {
+    prepare(query) {
+      assert.match(query, /SELECT order_number, status FROM orders/);
+      return {
+        bind(orderNumber) {
+          assert.equal(orderNumber, "KK-TEST-ORDER");
+          return this;
+        },
+        async first() {
+          return { order_number: "KK-TEST-ORDER", status: "LUNAS" };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(new Request("https://kedai.test/api/orders/KK-TEST-ORDER"), { DB: db });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { orderNumber: "KK-TEST-ORDER", status: "LUNAS" });
+});
+
 test("pesanan bayar di tempat tersimpan tanpa Midtrans dan mengirim tombol Tandai Lunas", async () => {
   const menu = {
     id: "menu-test",
