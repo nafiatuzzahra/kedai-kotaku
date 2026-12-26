@@ -67,6 +67,36 @@ export async function createMidtransSnapToken(env, order) {
   };
 }
 
+export async function getMidtransTransactionStatus(env, orderNumber) {
+  if (!env.MIDTRANS_SERVER_KEY) {
+    const error = new Error("MIDTRANS_SERVER_KEY belum dikonfigurasi.");
+    error.status = 503;
+    throw error;
+  }
+  const isProduction = env.MIDTRANS_IS_PRODUCTION === "true";
+  const apiBase = isProduction ? "https://api.midtrans.com" : "https://api.sandbox.midtrans.com";
+  const response = await fetch(`${apiBase}/v2/${encodeURIComponent(orderNumber)}/status`, {
+    headers: {
+      accept: "application/json",
+      authorization: `Basic ${btoa(`${env.MIDTRANS_SERVER_KEY}:`)}`,
+    },
+  });
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    const error = new Error("Respons status Midtrans tidak valid.");
+    error.status = 502;
+    throw error;
+  }
+  if (!response.ok) {
+    const error = new Error(result.status_message || `Midtrans gagal: ${response.statusText}`);
+    error.status = 502;
+    throw error;
+  }
+  return result;
+}
+
 export async function verifyMidtransSignature(serverKey, notification) {
   const source = `${notification.order_id}${notification.status_code}${notification.gross_amount}${serverKey}`;
   const digest = await crypto.subtle.digest("SHA-512", new TextEncoder().encode(source));

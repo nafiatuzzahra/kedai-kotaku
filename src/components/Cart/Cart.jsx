@@ -155,7 +155,12 @@ function Cart({
         });
         return;
       }
-      payWithMidtrans(createdOrder.snapToken, createdOrder.snapJsUrl, createdOrder.snapClientKey);
+      payWithMidtrans(
+        createdOrder.orderNumber,
+        createdOrder.snapToken,
+        createdOrder.snapJsUrl,
+        createdOrder.snapClientKey,
+      );
     } catch {
       setErrorMessage("Koneksi bermasalah. Pesanan dan pembayaran belum dapat diproses; silakan coba lagi.");
     } finally {
@@ -171,7 +176,7 @@ function Cart({
     onClearOrder();
   }
 
-  function payWithMidtrans(snapToken, snapJsUrl, snapClientKey) {
+  function payWithMidtrans(orderNumber, snapToken, snapJsUrl, snapClientKey) {
     const existingScript = document.querySelector("script[data-midtrans-snap]");
     setPaymentFeedback({ kind: "status", message: "Menyiapkan jendela pembayaran Midtrans..." });
     const startPayment = () => {
@@ -181,10 +186,28 @@ function Cart({
       }
       try {
         window.snap.pay(snapToken, {
-          onSuccess: () => setPaymentFeedback({
-            kind: "success",
-            message: "Pembayaran berhasil. Silakan menunggu pesanan.",
-          }),
+          onSuccess: async () => {
+            setPaymentFeedback({
+              kind: "status",
+              message: "Mengonfirmasi pembayaran dengan Midtrans...",
+            });
+            try {
+              const response = await fetch(`/api/orders/${encodeURIComponent(orderNumber)}/verify-payment`, {
+                method: "POST",
+              });
+              const result = await response.json();
+              if (!response.ok) throw new Error(result.error || "Status pembayaran belum dapat diverifikasi.");
+              setServerOrder((current) => current ? { ...current, status: result.status } : current);
+              setPaymentFeedback(result.status === "LUNAS" || result.status === "SELESAI"
+                ? { kind: "success", message: "Pembayaran berhasil. Silakan menunggu pesanan." }
+                : { kind: "status", message: "Pembayaran diterima. Menunggu konfirmasi akhir dari Midtrans..." });
+            } catch {
+              setPaymentFeedback({
+                kind: "error",
+                message: "Pembayaran terdeteksi, tetapi status pesanan belum dapat dikonfirmasi. Menunggu pembaruan otomatis.",
+              });
+            }
+          },
           onPending: () => setPaymentFeedback({
             kind: "status",
             message: "Pembayaran masih menunggu penyelesaian. Selesaikan instruksi pembayaran dari Midtrans.",
@@ -273,7 +296,7 @@ function Cart({
                 </p>
               )}
               {serverOrder.snapToken && !paymentSucceeded && (
-                <button type="button" onClick={() => payWithMidtrans(serverOrder.snapToken, serverOrder.snapJsUrl, serverOrder.snapClientKey)} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white hover:bg-[#6d2aa2]">
+                <button type="button" onClick={() => payWithMidtrans(serverOrder.orderNumber, serverOrder.snapToken, serverOrder.snapJsUrl, serverOrder.snapClientKey)} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white hover:bg-[#6d2aa2]">
                   Buka pembayaran Midtrans
                 </button>
               )}

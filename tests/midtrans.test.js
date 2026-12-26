@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMidtransSnapToken, midtransStatus, verifyMidtransSignature } from "../worker/midtrans.js";
+import {
+  createMidtransSnapToken,
+  getMidtransTransactionStatus,
+  midtransStatus,
+  verifyMidtransSignature,
+} from "../worker/midtrans.js";
 
 test("Midtrans Snap memakai semua metode pembayaran yang aktif di akun", async () => {
   const originalFetch = globalThis.fetch;
@@ -37,6 +42,37 @@ test("pembuatan token mensyaratkan Client Key untuk memuat Snap.js", async () =>
     createMidtransSnapToken({ MIDTRANS_SERVER_KEY: "test-server-key" }, {}),
     (error) => error.status === 503 && /MIDTRANS_CLIENT_KEY/.test(error.message),
   );
+});
+
+test("status transaksi Midtrans memakai API sesuai mode dan Server Key", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url: String(url), authorization: options.headers.authorization });
+    return new Response(JSON.stringify({ order_id: "KK-TEST" }), { status: 200 });
+  };
+  try {
+    await getMidtransTransactionStatus({
+      MIDTRANS_SERVER_KEY: "test-server-key",
+      MIDTRANS_IS_PRODUCTION: "true",
+    }, "KK-TEST");
+    await getMidtransTransactionStatus({
+      MIDTRANS_SERVER_KEY: "test-server-key",
+      MIDTRANS_IS_PRODUCTION: "false",
+    }, "KK-TEST");
+    assert.deepEqual(requests, [
+      {
+        url: "https://api.midtrans.com/v2/KK-TEST/status",
+        authorization: "Basic dGVzdC1zZXJ2ZXIta2V5Og==",
+      },
+      {
+        url: "https://api.sandbox.midtrans.com/v2/KK-TEST/status",
+        authorization: "Basic dGVzdC1zZXJ2ZXIta2V5Og==",
+      },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("memetakan status transaksi Midtrans ke status pesanan", () => {

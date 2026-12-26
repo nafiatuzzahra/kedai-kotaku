@@ -17,6 +17,7 @@ import {
 } from "./telegram.js";
 import {
   createMidtransSnapToken,
+  getMidtransTransactionStatus,
   midtransSnapJsUrl,
   midtransStatus,
   verifyMidtransSignature,
@@ -666,12 +667,52 @@ async function midtransWebhook(request, db, env) {
   if (!await verifyMidtransSignature(env.MIDTRANS_SERVER_KEY, notification)) {
     return json({ error: "Signature tidak valid." }, 401);
   }
+  const result = await applyMidtransNotification(db, env, notification);
+  if (result.notificationWarning) {
+    return json({ error: "Notifikasi Telegram gagal; Midtrans dapat mencoba ulang." }, 503);
+  }
+  return json({ ok: true });
+}
+
+async function verifyMidtransPayment(db, env, orderNumber) {
+  const order = await db.prepare(`
+    SELECT order_number, total, status, is_midtrans FROM orders WHERE order_number = ?
+  `).bind(orderNumber).first();
+  if (!order) return json({ error: "Pesanan tidak ditemukan." }, 404);
+  if (Number(order.is_midtrans) !== 1) {
+    return json({ error: "Pesanan ini tidak menggunakan Midtrans." }, 400);
+  }
+  if (order.status === STATUS.paid || order.status === STATUS.complete) {
+    return json({ status: order.status });
+  }
+
+  const notification = await getMidtransTransactionStatus(env, orderNumber);
+  if (notification.order_id !== orderNumber) {
+    const error = new Error("Order ID pada respons Midtrans tidak cocok.");
+    error.status = 502;
+    throw error;
+  }
+  if (Number(notification.gross_amount) !== Number(order.total)) {
+    const error = new Error("Nominal pembayaran Midtrans tidak cocok dengan pesanan.");
+    error.status = 502;
+    throw error;
+  }
+  const result = await applyMidtransNotification(db, env, notification);
+  return json({
+    status: result.status,
+    notificationWarning: result.notificationWarning,
+  });
+}
+
+async function applyMidtransNotification(db, env, notification) {
   const row = await db.prepare(`
     SELECT order_number, total, status FROM orders WHERE order_number = ?
   `).bind(notification.order_id).first();
-  if (!row) return json({ ok: true });
+  if (!row) return { status: null, notificationWarning: false };
   if (Number(notification.gross_amount) !== Number(row.total)) {
-    return json({ error: "Nominal pembayaran tidak cocok." }, 400);
+    const error = new Error("Nominal pembayaran tidak cocok.");
+    error.status = 400;
+    throw error;
   }
   const targetStatus = midtransStatus(notification.transaction_status, notification.fraud_status);
   if (!targetStatus) {
@@ -679,7 +720,7 @@ async function midtransWebhook(request, db, env) {
       orderNumber: row.order_number,
       transactionStatus: notification.transaction_status,
     });
-    return json({ ok: true });
+    return { status: row.status, notificationWarning: false };
   }
   const statusChanged = row.status !== targetStatus;
   if (statusChanged) {
@@ -696,21 +737,22 @@ async function midtransWebhook(request, db, env) {
       `).bind(crypto.randomUUID(), row.order_number, row.status, targetStatus, now),
     ]);
   }
-  if (!statusChanged && targetStatus !== STATUS.paid) return json({ ok: true });
+  if (!statusChanged && targetStatus !== STATUS.paid) {
+    return { status: targetStatus, notificationWarning: false };
+  }
   const notificationResult = await notifyOrderStatus(db, env, row.order_number, targetStatus);
   if (notificationResult.warning) {
     console.error("Midtrans status notification could not be sent to Telegram", {
       orderNumber: row.order_number,
       status: targetStatus,
     });
-    return json({ error: "Notifikasi Telegram gagal; Midtrans dapat mencoba ulang." }, 503);
   } else {
     console.log("Midtrans status notification sent to Telegram", {
       orderNumber: row.order_number,
       status: targetStatus,
     });
   }
-  return json({ ok: true });
+  return { status: targetStatus, notificationWarning: notificationResult.warning };
 }
 
 async function telegramWebhook(request, db, env) {
@@ -808,6 +850,13 @@ async function routeApi(request, env) {
     return midtransWebhook(request, db, env);
   }
   if (pathname === "/api/menu" && method === "GET") return publicMenu(db);
+
+  const verifyPaymentMatch = pathname.match(/^\/api\/orders\/([A-Z0-9-]+)\/verify-payment$/);
+  if (verifyPaymentMatch && method === "POST") {
+    const origin = request.headers.get("origin");
+    if (origin && origin !== url.origin) return json({ error: "Asal permintaan tidak diizinkan." }, 403);
+    return verifyMidtransPayment(db, env, verifyPaymentMatch[1]);
+  }
 
   const publicOrderMatch = pathname.match(/^\/api\/orders\/([A-Z0-9-]+)$/);
   if (publicOrderMatch && method === "GET") {
