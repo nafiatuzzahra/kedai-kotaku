@@ -442,7 +442,7 @@ function Admin() {
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <h2 className="text-lg font-black">{order.orderNumber}</h2>
-                          <p className="mt-1 text-sm text-stone-600">{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB · {order.paymentMethod === "cash" ? "TUNAI DI TEMPAT" : order.paymentMode === "automatic" ? "MIDTRANS QRIS" : "QRIS MANUAL"}</p>
+                          <p className="mt-1 text-sm text-stone-600">{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB · {order.paymentMode === "automatic" ? "MIDTRANS SNAP" : order.paymentMethod === "cash" ? "TUNAI DI TEMPAT" : "QRIS MANUAL"}</p>
                         </div>
                         <span className="rounded-full bg-purple-50 px-3 py-1 text-xs font-black text-[#8136be]">{order.status}</span>
                       </div>
@@ -549,24 +549,24 @@ function Admin() {
                       <input type="checkbox" name="ordersOpen" defaultChecked={store.ordersOpen} className="h-5 w-5 accent-[#8136be]" />
                     </label>
                     <fieldset>
-                      <legend className="font-bold">Metode QRIS</legend>
+                      <legend className="font-bold">Metode pembayaran online</legend>
                       <div className="mt-2 grid gap-2 sm:grid-cols-2">
                         <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
                           <input type="radio" name="paymentMode" value="manual" defaultChecked={store.paymentMode !== "automatic"} />
-                          <span><b>QRIS manual</b><small className="block text-stone-500">Tampilkan QRIS dan konfirmasi via WhatsApp.</small></span>
+                          <span><b>Midtrans tidak aktif</b><small className="block text-stone-500">QRIS manual tidak tersedia; pelanggan masih dapat memilih bayar di tempat.</small></span>
                         </label>
                         <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
                           <input type="radio" name="paymentMode" value="automatic" defaultChecked={store.paymentMode === "automatic"} />
-                          <span><b>QRIS otomatis</b><small className="block text-stone-500">Pembayaran diproses lewat Midtrans Snap; siapkan Server Key dan webhook.</small></span>
+                          <span><b>Midtrans Snap</b><small className="block text-stone-500">Pelanggan dapat memilih Snap atau bayar di tempat.</small></span>
                         </label>
                       </div>
                     </fieldset>
                     <label className="block text-sm font-bold">
                       URL gambar QRIS statis
                       <input name="manualQrisUrl" type="text" defaultValue={store.manualQrisUrl} placeholder="https://... atau /qris.png" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
-                      <span className="mt-1 block font-normal text-stone-500">Gambar QRIS aktif saat ini berasal dari aset resmi yang sudah diunggah. Tanpa URL, pesanan tetap tercatat dan pelanggan diarahkan untuk meminta QRIS lewat WhatsApp.</span>
+                      <span className="mt-1 block font-normal text-stone-500">Pengaturan ini untuk QRIS manual lama dan tidak ditampilkan pada checkout.</span>
                     </label>
-                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Untuk QRIS otomatis, pastikan MIDTRANS_SERVER_KEY dan mode Sandbox/Production sudah sesuai di Cloudflare Worker, serta URL notifikasi Midtrans mengarah ke endpoint webhook Worker.</p>
+                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Aktifkan Midtrans Snap untuk menawarkan pembayaran online. Metode yang muncul di Snap mengikuti akun Midtrans. Pastikan MIDTRANS_SERVER_KEY, mode Sandbox/Production, dan URL webhook Worker sudah sesuai. Bayar di tempat tetap tersedia.</p>
                     <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Simpan pengaturan</button>
                   </form>
                 )}

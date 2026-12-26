@@ -45,7 +45,6 @@ export async function createMidtransSnapToken(env, order) {
           : []),
         { id: "PLATFORM-FEE", price: order.platformFee, quantity: 1, name: "Biaya layanan" },
       ],
-      enabled_payments: ["qris"],
     }),
   });
   let result;

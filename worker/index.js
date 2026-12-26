@@ -46,7 +46,7 @@ function mapOrderRow(row) {
     shippingFee: row.shipping_fee,
     platformFee: row.platform_fee,
     total: row.total,
-    paymentMode: row.payment_mode,
+    paymentMode: row.is_midtrans === 1 ? "automatic" : row.payment_mode,
     paymentMethod: row.payment_method || "qris",
     status: row.status,
     createdAt: row.created_at,
@@ -119,7 +119,7 @@ async function notifyNewOrder(db, env, order) {
     "admin",
     formatOrderMessages(order, "admin"),
     order.paymentMode === "manual" && order.status === STATUS.pending
-      ? orderKeyboard("pay", order.orderNumber, order.paymentMethod === "cash" ? "Tandai Tunai Diterima" : "Tandai Lunas")
+      ? orderKeyboard("pay", order.orderNumber, "Tandai Lunas")
       : undefined,
   );
 }
@@ -127,7 +127,7 @@ async function notifyNewOrder(db, env, order) {
 async function notifyOrderStatus(db, env, orderNumber, status) {
   const row = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, payment_method, status,
+      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, is_midtrans, payment_method, status,
       created_at, updated_at
     FROM orders WHERE order_number = ?
   `).bind(orderNumber).first();
@@ -329,6 +329,11 @@ async function createOrder(request, db, env) {
     error.status = 409;
     throw error;
   }
+  if (body.paymentMethod !== "cash" && config.paymentMode !== "automatic") {
+    const error = new Error("Pembayaran Midtrans otomatis belum diaktifkan oleh kedai.");
+    error.status = 503;
+    throw error;
+  }
   const catalogRows = await db.prepare("SELECT id, menu_json, available FROM menu_items").all();
   const catalog = catalogRows.results.map((row) => ({
     data: JSON.parse(row.menu_json),
@@ -341,16 +346,24 @@ async function createOrder(request, db, env) {
   const randomPart = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase();
   const orderNumber = `KK-${Date.now().toString(36).toUpperCase()}-${randomPart}`;
   const eventId = crypto.randomUUID();
-  const paymentMode = config.paymentMode === "automatic" && order.paymentMethod !== "cash"
-    ? "automatic"
-    : "manual";
+  const isMidtrans = order.paymentMethod !== "cash";
+  const paymentMode = isMidtrans ? "automatic" : "manual";
+  const savedOrder = {
+    ...order,
+    orderNumber,
+    paymentMode,
+    status: STATUS.pending,
+    createdAt: now,
+    manualQrisUrl: config.manualQrisUrl,
+  };
+  const snap = isMidtrans ? await createMidtransSnapToken(env, savedOrder) : null;
   const statements = [
     db.prepare(`
       INSERT INTO orders (
         order_number, customer_name, customer_phone, service_mode, delivery_address,
-        delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, payment_method, status,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, is_midtrans,
+        payment_method, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?)
     `).bind(
       orderNumber,
       order.customerName,
@@ -363,7 +376,7 @@ async function createOrder(request, db, env) {
       order.shippingFee,
       order.platformFee,
       order.total,
-      "manual",
+      isMidtrans ? 1 : 0,
       order.paymentMethod,
       STATUS.pending,
       now,
@@ -375,18 +388,6 @@ async function createOrder(request, db, env) {
     `).bind(eventId, orderNumber, STATUS.pending, now),
   ];
   await db.batch(statements);
-  const savedOrder = {
-    ...order,
-    orderNumber,
-    paymentMode,
-    status: STATUS.pending,
-    createdAt: now,
-    manualQrisUrl: config.manualQrisUrl,
-  };
-  let snap;
-  if (paymentMode === "automatic") {
-    snap = await createMidtransSnapToken(env, savedOrder);
-  }
   let notificationWarning;
   try {
     notificationWarning = (await notifyNewOrder(db, env, savedOrder)).warning;
@@ -408,7 +409,8 @@ async function createOrder(request, db, env) {
 async function adminOrders(db, identity) {
   const rows = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, payment_method, status,
+      delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, is_midtrans,
+      payment_method, status,
       created_at, updated_at
     FROM orders ORDER BY created_at DESC LIMIT 100
   `).all();
@@ -424,7 +426,7 @@ async function adminOrders(db, identity) {
     shippingFee: row.shipping_fee,
     ...(identity.role === "owner" ? { platformFee: row.platform_fee } : {}),
     total: row.total,
-    paymentMode: row.payment_mode,
+    paymentMode: row.is_midtrans === 1 ? "automatic" : row.payment_mode,
     paymentMethod: row.payment_method || "qris",
     status: row.status,
     createdAt: row.created_at,
@@ -664,20 +666,42 @@ async function midtransWebhook(request, db, env) {
     return json({ error: "Nominal pembayaran tidak cocok." }, 400);
   }
   const targetStatus = midtransStatus(notification.transaction_status, notification.fraud_status);
-  if (!targetStatus || row.status === targetStatus) return json({ ok: true });
-  const now = new Date().toISOString();
-  await db.batch([
-    db.prepare(`
-      UPDATE orders
-      SET status = ?, midtrans_transaction_id = ?, midtrans_status = ?, updated_at = ?
-      WHERE order_number = ?
-    `).bind(targetStatus, notification.transaction_id || null, notification.transaction_status, now, row.order_number),
-    db.prepare(`
-      INSERT INTO order_events (id, order_number, old_status, new_status, actor, created_at)
-      VALUES (?, ?, ?, ?, 'midtrans', ?)
-    `).bind(crypto.randomUUID(), row.order_number, row.status, targetStatus, now),
-  ]);
-  await notifyOrderStatus(db, env, row.order_number, targetStatus);
+  if (!targetStatus) {
+    console.log("Midtrans webhook is not a final payment status", {
+      orderNumber: row.order_number,
+      transactionStatus: notification.transaction_status,
+    });
+    return json({ ok: true });
+  }
+  const statusChanged = row.status !== targetStatus;
+  if (statusChanged) {
+    const now = new Date().toISOString();
+    await db.batch([
+      db.prepare(`
+        UPDATE orders
+        SET status = ?, midtrans_transaction_id = ?, midtrans_status = ?, updated_at = ?
+        WHERE order_number = ?
+      `).bind(targetStatus, notification.transaction_id || null, notification.transaction_status, now, row.order_number),
+      db.prepare(`
+        INSERT INTO order_events (id, order_number, old_status, new_status, actor, created_at)
+        VALUES (?, ?, ?, ?, 'midtrans', ?)
+      `).bind(crypto.randomUUID(), row.order_number, row.status, targetStatus, now),
+    ]);
+  }
+  if (!statusChanged && targetStatus !== STATUS.paid) return json({ ok: true });
+  const notificationResult = await notifyOrderStatus(db, env, row.order_number, targetStatus);
+  if (notificationResult.warning) {
+    console.error("Midtrans status notification could not be sent to Telegram", {
+      orderNumber: row.order_number,
+      status: targetStatus,
+    });
+    return json({ error: "Notifikasi Telegram gagal; Midtrans dapat mencoba ulang." }, 503);
+  } else {
+    console.log("Midtrans status notification sent to Telegram", {
+      orderNumber: row.order_number,
+      status: targetStatus,
+    });
+  }
   return json({ ok: true });
 }
 
@@ -708,13 +732,13 @@ async function telegramWebhook(request, db, env) {
     }
 
     const targetStatus = action.action === "pay" ? STATUS.paid : STATUS.complete;
-    const orderRow = await db.prepare("SELECT payment_mode FROM orders WHERE order_number = ?")
+    const orderRow = await db.prepare("SELECT is_midtrans FROM orders WHERE order_number = ?")
       .bind(action.orderNumber).first();
     if (!orderRow) {
       await answerTelegramCallback(env, event.callback, "Pesanan tidak ditemukan.");
       return json({ ok: true });
     }
-    if (action.action === "pay" && orderRow?.payment_mode !== "manual") {
+    if (action.action === "pay" && orderRow?.is_midtrans === 1) {
       await answerTelegramCallback(env, event.callback, "Pembayaran otomatis tidak dapat dilunasi lewat tombol manual.");
       return json({ ok: true });
     }

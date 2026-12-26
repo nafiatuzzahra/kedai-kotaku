@@ -1,6 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { midtransStatus, verifyMidtransSignature } from "../worker/midtrans.js";
+import { createMidtransSnapToken, midtransStatus, verifyMidtransSignature } from "../worker/midtrans.js";
+
+test("Midtrans Snap memakai semua metode pembayaran yang aktif di akun", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody;
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({ token: "snap-token", redirect_url: "https://example.test/snap" }), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const result = await createMidtransSnapToken({ MIDTRANS_SERVER_KEY: "test-key" }, {
+      orderNumber: "KK-TEST",
+      total: 11_000,
+      customerName: "Ana",
+      customerPhone: "628123456789",
+      items: [{ menuId: "MENU", unitPrice: 10_000, quantity: 1, name: "Minuman" }],
+      shippingFee: 0,
+      platformFee: 1_000,
+    });
+    assert.equal(result.snapToken, "snap-token");
+    assert.equal("enabled_payments" in requestBody, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("memetakan status transaksi Midtrans ke status pesanan", () => {
   assert.equal(midtransStatus("settlement", "accept"), "LUNAS");

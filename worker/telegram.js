@@ -21,9 +21,9 @@ export function formatOrderMessages(order, audience, status = order.status) {
   if (audience !== "admin") throw new Error("Peran notifikasi tidak valid.");
   const header = [
     `Pesanan ${order.orderNumber}`,
-    `Status: ${status}`,
+    ...(status === "LUNAS" ? ["PEMBAYARAN BERHASIL", "Status: LUNAS"] : [`Status: ${status}`]),
     `Layanan: ${order.serviceMode === "antar" ? `Antar · ${order.deliveryLocation}` : order.serviceMode}`,
-    `Pembayaran: ${order.paymentMethod === "cash" ? "Tunai di tempat" : "QRIS manual"}`,
+    `Pembayaran: ${order.paymentMode === "automatic" ? "Midtrans Snap" : order.paymentMethod === "cash" ? "Tunai di tempat" : "QRIS manual"}`,
   ];
   header.push(`Pemesan: ${order.customerName}`, `WhatsApp: ${order.customerPhone}`);
   if (order.deliveryAddress) header.push(`Alamat: ${order.deliveryAddress}`);

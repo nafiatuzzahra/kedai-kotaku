@@ -1,10 +1,10 @@
 # Kedai KotaKu
 
-Website katalog dan pemesanan untuk Kedai KotaKu, Wonosobo. Pengunjung dapat melihat menu makanan dan minuman, memilih varian serta opsi pesanan, mengelola keranjang, lalu mengirim pesanan melalui WhatsApp.
+Website katalog dan pemesanan untuk Kedai KotaKu, Wonosobo. Pengunjung dapat melihat menu makanan dan minuman, memilih varian serta opsi pesanan, mengelola keranjang, lalu membayar melalui Midtrans Snap.
 
 ## Tahap Pengerjaan
 
-- [x] Tahap 1 — Pemesanan manual, API Worker + D1, dashboard admin, dan fallback WhatsApp (implementasi dan uji lokal; konfigurasi akun/QRIS staging belum dilakukan)
+- [x] Tahap 1 — API Worker + D1 dan dashboard admin (implementasi dan uji lokal)
 - [x] Tahap 2 — Notifikasi Telegram admin-only (implementasi dan uji lokal; bot/akun Cloudflare belum dikonfigurasi)
 - [ ] Tahap 3 — Integrasi Midtrans Snap di sandbox
 - [ ] Tahap 4 — Toggle pembayaran otomatis dan uji alur end-to-end
@@ -15,9 +15,9 @@ Website katalog dan pemesanan untuk Kedai KotaKu, Wonosobo. Pengunjung dapat mel
 - Katalog menu makanan dan minuman berdasarkan kategori
 - Pilihan varian, saus, tingkat penyajian, dan topping
 - Keranjang pesanan dengan jumlah item dan catatan per item
-- Pemesanan QRIS manual yang tercatat dengan status
+- Pemesanan melalui Midtrans Snap dengan pembaruan status via webhook
 - Dashboard admin untuk order, menu, ketersediaan, dan buka/tutup pesanan
-- Fallback WhatsApp jika API/database tidak tersedia
+- Checkout menampilkan metode pembayaran yang aktif pada akun Midtrans
 - Informasi lokasi, jam buka, dan peta kedai
 - Tampilan responsif untuk perangkat seluler dan desktop
 
@@ -43,33 +43,13 @@ Vite akan menampilkan URL lokal aplikasi di terminal, biasanya `http://localhost
 
 ## Pemesanan dan mode lokal
 
-Dalam produksi, Worker menyimpan pesanan manual ke D1. Harga dan jumlah dihitung ulang di server dari katalog D1; data katalog lokal hanya dipakai untuk menampilkan menu dan menyusun pesan WhatsApp darurat. Jika API gagal, form menawarkan WhatsApp, menampilkan QRIS manual, dan menyebut total sebagai perkiraan untuk dikonfirmasi kasir. Pesanan darurat tersebut tidak tercatat di sistem.
+Dalam produksi, Worker menyimpan pesanan ke D1 dan menghitung ulang harga serta jumlah dari katalog D1. Checkout menyediakan Midtrans Snap dengan daftar metode yang aktif pada akun, atau pembayaran tunai di tempat. Pembayaran tunai perlu ditandai lunas oleh admin melalui tombol Telegram setelah uang diterima. Jika API atau Midtrans gagal, pesanan tidak dibuat dan pelanggan mendapat pesan error untuk mencoba lagi.
 
-Stok menu saat ini adalah penanda tersedia/habis, bukan hitungan unit. Kasir mengonfirmasi pembayaran manual setelah memeriksa bukti melalui WhatsApp.
+Stok menu saat ini adalah penanda tersedia/habis, bukan hitungan unit. Status pembayaran diperbarui melalui webhook Midtrans.
 
-### Mengganti gambar QRIS manual
+### Midtrans Snap dan biaya layanan Rp1.000
 
-Ada dua cara untuk mengganti QRIS yang tampil setelah pesanan atau pada fallback WhatsApp:
-
-1. **Melalui dashboard admin**
-   - Buka `/admin`.
-   - Masuk ke tab **Pengaturan**.
-   - Isi field **URL gambar QRIS statis** dengan URL gambar HTTPS yang resmi, atau dengan path aset lokal seperti `/qris-manual.jpeg`.
-   - Klik **Simpan pengaturan**.
-
-2. **Mengganti aset langsung di proyek**
-   - Simpan gambar QRIS sebagai file publik, misalnya `public/qris-manual.jpeg`.
-   - Pastikan URL di Pengaturan admin adalah `/qris-manual.jpeg`.
-   - Jalankan `npm run build` agar aset ikut masuk ke folder `dist`.
-
-Gambar harus berupa QRIS milik kedai yang resmi dan dapat dipindai. Jangan gunakan contoh gambar jika belum mengganti dengan QRIS yang sudah aktif. URL dapat berupa HTTPS (direkomendasikan) atau path lokal yang dimulai dengan `/`.
-
-### Toggle QRIS dan biaya layanan Rp1.000
-
-Di `/admin` > tab **Pengaturan**, pilih salah satu metode pembayaran:
-
-- **QRIS manual:** menampilkan QRIS statis dan meminta pembeli mengirim bukti pembayaran melalui WhatsApp.
-- **QRIS otomatis:** menggunakan Midtrans Snap. Untuk Sandbox/Production, Worker memerlukan Server Key yang sesuai dan Midtrans harus dapat mengakses endpoint webhook publik HTTPS.
+Di `/admin` > tab **Pengaturan**, pilih **Midtrans Snap** untuk mengaktifkan pembayaran online. Snap menampilkan metode yang tersedia dan aktif pada akun Midtrans, termasuk QRIS jika diaktifkan. Pelanggan juga dapat memilih pembayaran tunai di tempat, yang harus ditandai lunas oleh admin di Telegram setelah uang diterima. QRIS manual tidak tersedia di checkout. Untuk Sandbox/Production, Worker memerlukan Server Key yang sesuai dan Midtrans harus dapat mengakses endpoint webhook publik HTTPS.
 
 Pesanan baru menambahkan **biaya layanan Rp1.000** ke total. Biaya dihitung server-side, disimpan pada kolom `platform_fee`, dan dihitung sebagai pendapatan platform hanya ketika status pesanan berubah menjadi **LUNAS** atau **SELESAI**. Nilai pada pesanan lama tidak diubah. Dashboard admin menampilkan:
 

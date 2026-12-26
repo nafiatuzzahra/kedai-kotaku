@@ -80,3 +80,18 @@ test("pesan admin menyebutkan metode pembayaran tunai", () => {
   }, "admin").join("\n");
   assert.match(text, /Pembayaran: Tunai di tempat/);
 });
+
+test("pesan admin menyebutkan Midtrans Snap untuk pesanan otomatis", () => {
+  const text = formatOrderMessages({
+    orderNumber: "KK-ORDER-456",
+    status: "MENUNGGU_PEMBAYARAN",
+    customerName: "Ana",
+    customerPhone: "628123456789",
+    serviceMode: "bawa-pulang",
+    paymentMode: "automatic",
+    paymentMethod: "qris",
+    items: [],
+    total: 10_000,
+  }, "admin").join("\n");
+  assert.match(text, /Pembayaran: Midtrans Snap/);
+});

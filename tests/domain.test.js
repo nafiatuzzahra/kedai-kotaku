@@ -52,7 +52,7 @@ test("menghitung harga dari katalog server dan menyimpan opsi sebagai snapshot",
   assert.equal(order.paymentMethod, "qris");
 });
 
-test("menerima pembayaran tunai di tempat dan menolak metode pembayaran tidak dikenal", () => {
+test("checkout menerima QRIS dan pembayaran tunai serta menolak metode tidak dikenal", () => {
   const input = {
     customerName: "Ana",
     customerPhone: "08123456789",
