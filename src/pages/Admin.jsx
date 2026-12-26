@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const tabs = ["Pesanan", "Laporan", "Menu", "Pengaturan"];
+const developerTabs = ["Akun & Akses", "Laporan", "Menu", "Pengaturan"];
+const tabsForRole = (role) => role === "developer"
+  ? developerTabs
+  : role === "owner"
+    ? tabs
+    : ["Pesanan"];
 const formatRupiah = (value) => `Rp ${Number(value).toLocaleString("id-ID")}`;
 
 function currentJakartaMonth() {
@@ -177,13 +183,14 @@ function Admin() {
       ].some((value) => String(value).toLocaleLowerCase("id-ID").includes(searchTerm)))
       .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
   }, [orders, orderSearch, orderStatusFilter]);
+  const availableTabs = tabsForRole(identity?.role);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const nextIdentity = await api("/api/admin/session");
-      const nextOrders = await api("/api/admin/orders");
+      let nextOrders = [];
       let nextMenu = [];
       let nextStore = null;
       let nextSummary = null;
@@ -196,13 +203,20 @@ function Admin() {
           api("/api/admin/telegram/roles"),
         ]);
       } else if (nextIdentity.role === "owner") {
-        [nextMenu, nextStore, nextSummary] = await Promise.all([
+        [nextOrders, nextMenu, nextStore, nextSummary] = await Promise.all([
+          api("/api/admin/orders"),
           api("/api/admin/menu"),
           api("/api/admin/settings"),
           api("/api/admin/summary/today"),
         ]);
+      } else {
+        nextOrders = await api("/api/admin/orders");
       }
       setIdentity(nextIdentity);
+      setActiveTab((currentTab) => {
+        const roleTabs = tabsForRole(nextIdentity.role);
+        return roleTabs.includes(currentTab) ? currentTab : roleTabs[0];
+      });
       setOperatorConfigured(nextIdentity.operatorConfigured);
       setOwnerConfigured(nextIdentity.ownerConfigured || false);
       setOwnerUsername(nextIdentity.ownerUsername || "");
@@ -573,7 +587,11 @@ function Admin() {
             <h1 className="mt-2 text-3xl font-black text-[#37251f]">
               Dashboard {identity?.role === "developer" ? "Developer" : identity?.role === "owner" ? "Owner" : "Operasional"}
             </h1>
-            <p className="mt-1 text-sm text-stone-600">Sesi login admin aman dan berakhir otomatis setelah 12 jam.</p>
+            <p className="mt-1 text-sm text-stone-600">
+              {identity?.role === "developer"
+                ? "Akses Developer untuk mengelola akun dan konfigurasi sistem; sesi berakhir otomatis setelah 12 jam."
+                : "Sesi login admin aman dan berakhir otomatis setelah 12 jam."}
+            </p>
           </div>
           <div className="flex gap-2">
             {identity?.role === "operator" && (
@@ -615,7 +633,7 @@ function Admin() {
         )}
 
         <nav className="mt-7 flex gap-2 overflow-x-auto border-b border-stone-200" aria-label="Menu admin">
-          {(["developer", "owner"].includes(identity?.role) ? tabs : ["Pesanan"]).map((tab) => (
+          {availableTabs.map((tab) => (
             <button key={tab} onClick={() => setActiveTab(tab)} className={`border-b-2 px-4 py-3 font-bold ${activeTab === tab ? "border-[#e7007d] text-[#e7007d]" : "border-transparent text-stone-500"}`}>
               {tab}
             </button>
@@ -656,8 +674,8 @@ function Admin() {
                 {orders.length > 0 && !visibleOrders.length && <p className="rounded-xl bg-white p-6 text-center text-stone-500">Tidak ada pesanan yang cocok dengan pencarian atau filter.</p>}
                 {visibleOrders.map((order) => {
                   const roleStatuses = {
-                    developer: { MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"], LUNAS: ["SELESAI"] },
-                    owner: { MENUNGGU_PEMBAYARAN: ["BATAL"], LUNAS: ["SELESAI"] },
+                    developer: { MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"] },
+                    owner: { MENUNGGU_PEMBAYARAN: ["BATAL"] },
                     operator: { MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"] },
                   };
                   const availableStatuses = roleStatuses[identity.role]?.[order.status] || [];
@@ -699,6 +717,57 @@ function Admin() {
                     </article>
                   );
                 })}
+              </section>
+            )}
+
+            {activeTab === "Akun & Akses" && identity?.role === "developer" && (
+              <section className="mt-6 grid max-w-3xl gap-5">
+                <div className="rounded-2xl bg-purple-50 p-5 ring-1 ring-purple-100">
+                  <h2 className="text-xl font-black text-[#37251f]">Akun & akses</h2>
+                  <p className="mt-1 text-sm text-stone-700">
+                    Area khusus Developer untuk mengelola akses Owner dan Operasional. Akun Owner digunakan untuk laporan, sedangkan Operasional hanya mengelola pesanan.
+                  </p>
+                </div>
+                <form onSubmit={saveOwnerAccount} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+                  <div>
+                    <h2 className="text-xl font-black">Akun Owner</h2>
+                    <p className="mt-1 text-sm text-stone-600">
+                      {ownerConfigured
+                        ? `Username Owner saat ini: ${ownerUsername}. Menyimpan ulang akan mengganti username atau password serta mencabut sesi Owner lama.`
+                        : "Buat akun Owner baru. Akun ini diperlukan agar dashboard laporan dan pengaturan memiliki login tersendiri."}
+                    </p>
+                  </div>
+                  <label className="block text-sm font-bold">
+                    Username Owner
+                    <input name="ownerUsername" value={ownerUsername} onChange={(event) => setOwnerUsername(event.target.value)} required maxLength="100" autoComplete="username" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                  </label>
+                  <label className="block text-sm font-bold">
+                    Password Owner baru (minimal 16 karakter)
+                    <input name="ownerPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                  </label>
+                  <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">
+                    {ownerConfigured ? "Simpan akun Owner" : "Buat akun Owner"}
+                  </button>
+                </form>
+                <form onSubmit={saveOperatorPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+                  <div>
+                    <h2 className="text-xl font-black">Akun Operasional bersama</h2>
+                    <p className="mt-1 text-sm text-stone-600">
+                      Username: <b>operasional</b>. Akun ini dapat mengelola pesanan, tetapi tidak dapat melihat ringkasan omzet atau pengaturan Owner.
+                    </p>
+                    <p className="mt-1 text-sm text-amber-800">Karena password dipakai bersama, riwayat tindakan hanya mencatat akun Operasional, bukan nama tiap pegawai.</p>
+                    <p className="mt-1 text-sm text-stone-600">
+                      {operatorConfigured ? "Password sudah disetel. Menggantinya akan mengakhiri sesi Operasional yang sedang aktif." : "Password belum disetel; akun Operasional belum dapat login."}
+                    </p>
+                  </div>
+                  <label className="block text-sm font-bold">
+                    {operatorConfigured ? "Password Operasional baru (minimal 16 karakter)" : "Password Operasional (minimal 16 karakter)"}
+                    <input name="newPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                  </label>
+                  <button className="rounded-lg border border-stone-300 px-5 py-3 font-bold">
+                    {operatorConfigured ? "Ganti password Operasional" : "Aktifkan akun Operasional"}
+                  </button>
+                </form>
               </section>
             )}
 
@@ -820,30 +889,6 @@ function Admin() {
 
             {activeTab === "Pengaturan" && (
               <section className="mt-6 grid max-w-3xl gap-5">
-                {identity?.role === "developer" && (
-                  <form onSubmit={saveOwnerAccount} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
-                    <div>
-                      <h2 className="text-xl font-black">Akun Owner</h2>
-                      <p className="mt-1 text-sm text-stone-600">
-                        {ownerConfigured
-                          ? `Username Owner saat ini: ${ownerUsername}. Menyimpan ulang akan mengganti username atau password serta mencabut sesi Owner lama.`
-                          : "Buat akun Owner baru. Akun ini diperlukan agar dashboard laporan dan pengaturan memiliki login tersendiri."}
-                      </p>
-                    </div>
-                    <label className="block text-sm font-bold">
-                      Username Owner
-                      <input name="ownerUsername" value={ownerUsername} onChange={(event) => setOwnerUsername(event.target.value)} required maxLength="100" autoComplete="username" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
-                    </label>
-                    <label className="block text-sm font-bold">
-                      Password Owner baru (minimal 16 karakter)
-                      <input name="ownerPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
-                    </label>
-                    <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">
-                      {ownerConfigured ? "Simpan akun Owner" : "Buat akun Owner"}
-                    </button>
-                  </form>
-                )}
-
                 <form onSubmit={changeOwnPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
                   <div>
                     <h2 className="text-xl font-black">Password {identity?.role === "developer" ? "Developer" : "Owner"}</h2>
@@ -861,28 +906,6 @@ function Admin() {
                     Ganti password {identity?.role === "developer" ? "Developer" : "Owner"}
                   </button>
                 </form>
-
-                {identity?.role === "developer" && (
-                <form onSubmit={saveOperatorPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
-                  <div>
-                    <h2 className="text-xl font-black">Akun Operasional bersama</h2>
-                    <p className="mt-1 text-sm text-stone-600">
-                      Username: <b>operasional</b>. Akun ini dapat mengelola pesanan, tetapi tidak dapat melihat ringkasan omzet atau pengaturan Owner.
-                    </p>
-                    <p className="mt-1 text-sm text-amber-800">Karena password dipakai bersama, riwayat tindakan hanya mencatat akun Operasional, bukan nama tiap pegawai.</p>
-                    <p className="mt-1 text-sm text-stone-600">
-                      {operatorConfigured ? "Password sudah disetel. Menggantinya akan mengakhiri sesi Operasional yang sedang aktif." : "Password belum disetel; akun Operasional belum dapat login."}
-                    </p>
-                  </div>
-                  <label className="block text-sm font-bold">
-                    {operatorConfigured ? "Password Operasional baru (minimal 16 karakter)" : "Password Operasional (minimal 16 karakter)"}
-                    <input name="newPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="200" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
-                  </label>
-                  <button className="rounded-lg border border-stone-300 px-5 py-3 font-bold">
-                    {operatorConfigured ? "Ganti password Operasional" : "Aktifkan akun Operasional"}
-                  </button>
-                </form>
-                )}
 
                 {store && (
                   <form onSubmit={saveStore} className="space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
