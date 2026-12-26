@@ -180,7 +180,7 @@ function Cart({
         window.snap.pay(snapToken, {
           onSuccess: () => setPaymentFeedback({
             kind: "status",
-            message: "Pembayaran diterima Midtrans. Memeriksa status pesanan...",
+            message: "Pembayaran berhasil di Midtrans. Menunggu konfirmasi akhir; status pesanan diperbarui otomatis.",
           }),
           onPending: () => setPaymentFeedback({
             kind: "status",
@@ -224,7 +224,13 @@ function Cart({
         <div className="flex-1 overflow-y-auto p-5">
           {serverOrder ? (
             <section className="space-y-4 text-center">
-              <p className="text-sm font-black tracking-wide text-[#8136be]">{serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI" ? "PEMBAYARAN LUNAS" : "PESANAN TERCATAT"}</p>
+              <p className={`text-sm font-black tracking-wide ${serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI" ? "text-green-700" : "text-[#8136be]"}`}>
+                {serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI"
+                  ? "STATUS: LUNAS"
+                  : serverOrder.paymentMethod !== "cash" && serverOrder.status === "MENUNGGU_PEMBAYARAN"
+                    ? "STATUS: MENUNGGU PEMBAYARAN"
+                    : "PESANAN TERCATAT"}
+              </p>
               <h3 className="text-2xl font-black text-[#37251f]">{serverOrder.orderNumber}</h3>
               <p className={`rounded-xl p-3 text-sm font-semibold ${serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI" ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900"}`}>
                 {serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI"
