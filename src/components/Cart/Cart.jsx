@@ -74,7 +74,7 @@ function Cart({
         if (result.status === "LUNAS" || result.status === "SELESAI") {
           setPaymentFeedback({
             kind: "success",
-            message: "Pembayaran lunas. Pesanan sedang menunggu diproses oleh kedai.",
+            message: "Pembayaran berhasil. Silakan menunggu pesanan.",
           });
           return;
         }
@@ -105,6 +105,9 @@ function Cart({
   if (!open) return null;
   const subtotal = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
   const total = subtotal + shippingFee + settings.serviceFee;
+  const paymentSucceeded = paymentFeedback?.kind === "success"
+    || serverOrder?.status === "LUNAS"
+    || serverOrder?.status === "SELESAI";
 
   async function submitOrder() {
     if (!canSend || !order || submitting) return;
@@ -179,8 +182,8 @@ function Cart({
       try {
         window.snap.pay(snapToken, {
           onSuccess: () => setPaymentFeedback({
-            kind: "status",
-            message: "Pembayaran berhasil di Midtrans. Menunggu konfirmasi akhir; status pesanan diperbarui otomatis.",
+            kind: "success",
+            message: "Pembayaran berhasil. Silakan menunggu pesanan.",
           }),
           onPending: () => setPaymentFeedback({
             kind: "status",
@@ -229,26 +232,32 @@ function Cart({
         <div className="flex-1 overflow-y-auto p-5">
           {serverOrder ? (
             <section className="space-y-4 text-center">
-              <p className={`text-sm font-black tracking-wide ${serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI" ? "text-green-700" : "text-[#8136be]"}`}>
-                {serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI"
-                  ? "STATUS: LUNAS"
-                  : serverOrder.paymentMethod !== "cash" && serverOrder.status === "MENUNGGU_PEMBAYARAN"
+              {!paymentSucceeded && (
+                <p className={`text-sm font-black tracking-wide ${serverOrder.paymentMethod !== "cash" && serverOrder.status === "MENUNGGU_PEMBAYARAN" ? "text-[#8136be]" : "text-green-700"}`}>
+                  {serverOrder.paymentMethod !== "cash" && serverOrder.status === "MENUNGGU_PEMBAYARAN"
                     ? "STATUS: MENUNGGU PEMBAYARAN"
                     : "PESANAN TERCATAT"}
-              </p>
+                </p>
+              )}
               <h3 className="text-2xl font-black text-[#37251f]">{serverOrder.orderNumber}</h3>
-              <p className={`rounded-xl p-3 text-sm font-semibold ${serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI" ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900"}`}>
-                {serverOrder.status === "LUNAS" || serverOrder.status === "SELESAI"
-                  ? "Pembayaran lunas. Pesanan sedang menunggu diproses oleh kedai."
-                  : serverOrder.paymentMethod === "cash"
-                    ? "Pesanan tercatat. Bayar tunai saat pesanan diterima."
-                    : serverOrder.snapToken
-                      ? "Pesanan tercatat. Selesaikan pembayaran melalui Midtrans."
-                      : "Pesanan tercatat, tetapi pembayaran belum siap dibuka."}
-              </p>
-              {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan tercatat, tetapi notifikasi Telegram ke kedai gagal dikirim.</p>}
-              <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
-              {paymentFeedback && (
+              {paymentSucceeded ? (
+                <p role="status" aria-live="polite" className="rounded-xl bg-green-50 p-3 text-sm font-semibold text-green-800">
+                  {paymentFeedback?.message || "Pembayaran berhasil. Silakan menunggu pesanan."}
+                </p>
+              ) : (
+                <>
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+                    {serverOrder.paymentMethod === "cash"
+                      ? "Pesanan tercatat. Bayar tunai saat pesanan diterima."
+                      : serverOrder.snapToken
+                        ? "Pesanan tercatat. Selesaikan pembayaran melalui Midtrans."
+                        : "Pesanan tercatat, tetapi pembayaran belum siap dibuka."}
+                  </p>
+                  {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan tercatat, tetapi notifikasi Telegram ke kedai gagal dikirim.</p>}
+                  <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
+                </>
+              )}
+              {!paymentSucceeded && paymentFeedback && (
                 <p
                   role={paymentFeedback.kind === "error" ? "alert" : "status"}
                   aria-live="polite"
@@ -263,7 +272,7 @@ function Cart({
                   {paymentFeedback.message}
                 </p>
               )}
-              {serverOrder.snapToken && paymentFeedback?.kind !== "success" && serverOrder.status !== "LUNAS" && serverOrder.status !== "SELESAI" && (
+              {serverOrder.snapToken && !paymentSucceeded && (
                 <button type="button" onClick={() => payWithMidtrans(serverOrder.snapToken, serverOrder.snapJsUrl, serverOrder.snapClientKey)} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white hover:bg-[#6d2aa2]">
                   Buka pembayaran Midtrans
                 </button>
