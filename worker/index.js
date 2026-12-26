@@ -461,6 +461,36 @@ async function adminSummary(db) {
   });
 }
 
+async function adminMonthlyReport(db, month) {
+  if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return json({ error: "Bulan laporan harus berformat YYYY-MM." }, 400);
+  }
+  const monthStart = `${month}-01`;
+  const rows = await db.prepare(`
+    SELECT order_number, created_at, service_mode, total, platform_fee, status
+    FROM orders
+    WHERE status IN ('LUNAS', 'SELESAI')
+      AND date(created_at, '+7 hours') >= ?
+      AND date(created_at, '+7 hours') < date(?, '+1 month')
+    ORDER BY created_at ASC
+  `).bind(monthStart, monthStart).all();
+  const orders = rows.results.map((row) => ({
+    orderNumber: row.order_number,
+    createdAt: row.created_at,
+    serviceMode: row.service_mode,
+    total: Number(row.total),
+    platformFee: Number(row.platform_fee || 0),
+    status: row.status,
+  }));
+  return json({
+    month,
+    orderCount: orders.length,
+    salesTotal: orders.reduce((sum, order) => sum + order.total, 0),
+    platformFeeTotal: orders.reduce((sum, order) => sum + order.platformFee, 0),
+    orders,
+  });
+}
+
 async function changeOrderStatus(db, orderNumber, status, actor, allowAlready = false) {
   const current = await db.prepare("SELECT status FROM orders WHERE order_number = ?").bind(orderNumber).first();
   if (!current) {
@@ -495,14 +525,24 @@ async function changeOrderStatus(db, orderNumber, status, actor, allowAlready = 
   return { orderNumber, status, updatedAt: now, changed: true };
 }
 
-async function updateOrderStatus(request, db, env, orderNumber, actor) {
+async function updateOrderStatus(request, db, env, orderNumber, identity) {
   const { status } = await readJson(request, 2_000);
   if (!Object.values(STATUS).includes(status)) {
     const error = new Error("Status pesanan tidak valid.");
     error.status = 400;
     throw error;
   }
-  const result = await changeOrderStatus(db, orderNumber, status, actor);
+  const roleCanSetStatus = identity.role === "developer"
+    || (identity.role === "owner" && status !== STATUS.paid)
+    || (identity.role === "operator" && [STATUS.paid, STATUS.cancelled].includes(status));
+  if (!roleCanSetStatus) {
+    return json({
+      error: identity.role === "owner"
+        ? "Owner tidak dapat menandai pembayaran lunas."
+        : "Operasional hanya dapat menandai lunas atau membatalkan pesanan.",
+    }, 403);
+  }
+  const result = await changeOrderStatus(db, orderNumber, status, identity.username);
   let notificationWarning;
   try {
     notificationWarning = (await notifyOrderStatus(db, env, orderNumber, status)).warning;
@@ -889,6 +929,7 @@ async function routeApi(request, env) {
       "/telegram/setup",
       "/settings",
       "/menu",
+      "/reports/monthly",
     ].includes(adminPath)
       || adminPath.startsWith("/menu/");
     if (privilegedOnlyPath && !privilegedAdminRoles.has(access.identity.role)) {
@@ -1014,13 +1055,16 @@ async function routeApi(request, env) {
     if (adminPath === "/orders" && method === "GET") return adminOrders(db, access.identity);
     if (adminPath === "/orders" && method !== "GET") return json({ error: "Metode tidak diizinkan." }, 405);
     if (adminPath === "/summary/today" && method === "GET") return adminSummary(db);
+    if (adminPath === "/reports/monthly" && method === "GET") {
+      return adminMonthlyReport(db, url.searchParams.get("month"));
+    }
     if (adminPath === "/telegram/roles" && method === "GET") return getAdminTelegramRoles(db, env);
     if (adminPath === "/telegram/roles" && method === "PUT") return saveAdminTelegramRoles(request, db);
     if (adminPath === "/telegram/setup" && method === "POST") return setupTelegramWebhook(request, env);
 
     const statusMatch = adminPath.match(/^\/orders\/([^/]+)\/status$/);
     if (statusMatch && method === "POST") {
-      return updateOrderStatus(request, db, env, decodeURIComponent(statusMatch[1]), access.identity.username);
+      return updateOrderStatus(request, db, env, decodeURIComponent(statusMatch[1]), access.identity);
     }
 
     if (adminPath === "/menu" && method === "GET") return adminMenu(db);

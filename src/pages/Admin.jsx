@@ -1,7 +1,120 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-const tabs = ["Pesanan", "Menu", "Pengaturan"];
+const tabs = ["Pesanan", "Laporan", "Menu", "Pengaturan"];
 const formatRupiah = (value) => `Rp ${Number(value).toLocaleString("id-ID")}`;
+
+function currentJakartaMonth() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const year = parts.find((part) => part.type === "year").value;
+  const month = parts.find((part) => part.type === "month").value;
+  return `${year}-${month}`;
+}
+
+function formatReportDate(value) {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(value));
+}
+
+function xmlEscape(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function excelColumn(index) {
+  let column = "";
+  let value = index + 1;
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    column = String.fromCharCode(65 + remainder) + column;
+    value = Math.floor((value - 1) / 26);
+  }
+  return column;
+}
+
+async function createReportWorkbook(report) {
+  const { strToU8, zipSync } = await import("fflate");
+  const rows = [
+    ["Laporan Bulanan Kedai KotaKu"],
+    ["Bulan", report.month],
+    [],
+    ["Pesanan terbayar", report.orderCount, "Total penjualan", report.salesTotal, "Total fee", report.platformFeeTotal],
+    [],
+    ["Tanggal", "No. pesanan", "Layanan", "Status", "Total", "Fee"],
+    ...report.orders.map((order) => [
+      formatReportDate(order.createdAt),
+      order.orderNumber,
+      order.serviceMode,
+      order.status,
+      order.total,
+      order.platformFee,
+    ]),
+  ];
+  const sheetRows = rows.map((row, rowIndex) => {
+    const cells = row.map((value, columnIndex) => {
+      if (value === undefined || value === null || value === "") return "";
+      const cellRef = `${excelColumn(columnIndex)}${rowIndex + 1}`;
+      if (typeof value === "number") return `<c r="${cellRef}"><v>${value}</v></c>`;
+      return `<c r="${cellRef}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+    }).join("");
+    return `<row r="${rowIndex + 1}">${cells}</row>`;
+  }).join("");
+  const files = {
+    "[Content_Types].xml": strToU8(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      + '</Types>',
+    ),
+    "_rels/.rels": strToU8(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+      + '</Relationships>',
+    ),
+    "xl/workbook.xml": strToU8(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<sheets><sheet name="Laporan" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+      + '</Relationships>',
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+      + sheetRows
+      + '</sheetData></worksheet>',
+    ),
+  };
+  return zipSync(files);
+}
+
+function downloadReportFile(content, type, filename) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -44,6 +157,9 @@ function Admin() {
   const [store, setStore] = useState(null);
   const [telegram, setTelegram] = useState(null);
   const [summary, setSummary] = useState(null);
+  const [reportMonth, setReportMonth] = useState(currentJakartaMonth);
+  const [report, setReport] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
@@ -72,12 +188,18 @@ function Admin() {
       let nextStore = null;
       let nextSummary = null;
       let nextTelegram = null;
-      if (["developer", "owner"].includes(nextIdentity.role)) {
+      if (nextIdentity.role === "developer") {
         [nextMenu, nextStore, nextSummary, nextTelegram] = await Promise.all([
           api("/api/admin/menu"),
           api("/api/admin/settings"),
           api("/api/admin/summary/today"),
           api("/api/admin/telegram/roles"),
+        ]);
+      } else if (nextIdentity.role === "owner") {
+        [nextMenu, nextStore, nextSummary] = await Promise.all([
+          api("/api/admin/menu"),
+          api("/api/admin/settings"),
+          api("/api/admin/summary/today"),
         ]);
       }
       setIdentity(nextIdentity);
@@ -89,6 +211,7 @@ function Admin() {
       setStore(nextStore);
       setSummary(nextSummary);
       setTelegram(nextTelegram);
+      setReport(null);
       setAuthRequired(false);
       return true;
     } catch (loadError) {
@@ -146,6 +269,7 @@ function Admin() {
       setStore(null);
       setSummary(null);
       setTelegram(null);
+      setReport(null);
       setOperatorConfigured(false);
       setOwnerConfigured(false);
       setOwnerUsername("");
@@ -167,6 +291,7 @@ function Admin() {
       setStore(null);
       setSummary(null);
       setTelegram(null);
+      setReport(null);
       setOperatorConfigured(false);
       setLoginRole("owner");
       setAuthRequired(true);
@@ -287,14 +412,77 @@ function Admin() {
         method: "PATCH",
         body: JSON.stringify({
           ordersOpen: formData.get("ordersOpen") === "on",
-          paymentMode: formData.get("paymentMode"),
-          manualQrisUrl: formData.get("manualQrisUrl"),
+          paymentMode: formData.get("paymentMode") || store.paymentMode,
+          manualQrisUrl: formData.get("manualQrisUrl") || store.manualQrisUrl,
         }),
       });
       setStore(nextStore);
       setNotice("Pengaturan berhasil disimpan.");
     } catch (actionError) {
       setError(actionError.message);
+    }
+  }
+
+  async function loadMonthlyReport() {
+    setError("");
+    setNotice("");
+    setReportLoading(true);
+    try {
+      const nextReport = await api(`/api/admin/reports/monthly?month=${encodeURIComponent(reportMonth)}`);
+      setReport(nextReport);
+    } catch (reportError) {
+      setReport(null);
+      setError(reportError.message);
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
+  async function exportMonthlyPdf() {
+    if (!report) return;
+    try {
+      const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+        import("jspdf"),
+        import("jspdf-autotable"),
+      ]);
+      const document = new jsPDF({ orientation: "landscape" });
+      document.setFontSize(18);
+      document.text("Laporan Bulanan Kedai KotaKu", 14, 16);
+      document.setFontSize(11);
+      document.text(`Bulan: ${report.month}`, 14, 24);
+      document.text(`Pesanan terbayar: ${report.orderCount}`, 14, 31);
+      document.text(`Total penjualan: ${formatRupiah(report.salesTotal)}`, 14, 38);
+      document.text(`Total fee: ${formatRupiah(report.platformFeeTotal)}`, 14, 45);
+      autoTable(document, {
+        startY: 52,
+        head: [["Tanggal", "No. pesanan", "Layanan", "Status", "Total", "Fee"]],
+        body: report.orders.map((order) => [
+          formatReportDate(order.createdAt),
+          order.orderNumber,
+          order.serviceMode,
+          order.status,
+          formatRupiah(order.total),
+          formatRupiah(order.platformFee),
+        ]),
+        styles: { fontSize: 8 },
+      });
+      document.save(`laporan-kedai-kotaku-${report.month}.pdf`);
+    } catch (exportError) {
+      setError(`Gagal membuat PDF: ${exportError.message}`);
+    }
+  }
+
+  async function exportMonthlyExcel() {
+    if (!report) return;
+    try {
+      const workbook = await createReportWorkbook(report);
+      downloadReportFile(
+        workbook,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        `laporan-kedai-kotaku-${report.month}.xlsx`,
+      );
+    } catch (exportError) {
+      setError(`Gagal membuat Excel: ${exportError.message}`);
     }
   }
 
@@ -355,20 +543,11 @@ function Admin() {
                   ? "Masukkan akun Owner untuk membuka laporan dan pengaturan."
                   : loginRole === "operator"
                     ? "Masukkan akun Operasional untuk mengelola pesanan."
-                    : "Masuk dengan akun Developer, Owner, atau Operasional."}
+                    : "Masuk dengan kredensial akun Anda; dashboard akan menyesuaikan otomatis."}
             </p>
           </div>
           {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{error}</p>}
           {notice && <p role="status" className="rounded-xl bg-green-50 p-3 text-sm font-bold text-green-800">{notice}</p>}
-          <label className="block text-sm font-bold">
-            Jenis dashboard
-            <select value={loginRole} onChange={(event) => setLoginRole(event.target.value)} className="mt-2 w-full rounded-lg border border-stone-300 bg-white p-3 font-normal">
-              <option value="">Pilih otomatis dari akun</option>
-              <option value="developer">Developer</option>
-              <option value="owner">Owner</option>
-              <option value="operator">Operasional</option>
-            </select>
-          </label>
           <label className="block text-sm font-bold">
             Nama pengguna
             <input name="username" autoComplete="username" required maxLength="100" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
@@ -476,10 +655,12 @@ function Admin() {
                 {!orders.length && <p className="rounded-xl bg-white p-6 text-center text-stone-500">Belum ada pesanan tersimpan.</p>}
                 {orders.length > 0 && !visibleOrders.length && <p className="rounded-xl bg-white p-6 text-center text-stone-500">Tidak ada pesanan yang cocok dengan pencarian atau filter.</p>}
                 {visibleOrders.map((order) => {
-                  const availableStatuses = {
-                    MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"],
-                    LUNAS: ["SELESAI"],
-                  }[order.status] || [];
+                  const roleStatuses = {
+                    developer: { MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"], LUNAS: ["SELESAI"] },
+                    owner: { MENUNGGU_PEMBAYARAN: ["BATAL"], LUNAS: ["SELESAI"] },
+                    operator: { MENUNGGU_PEMBAYARAN: ["LUNAS", "BATAL"] },
+                  };
+                  const availableStatuses = roleStatuses[identity.role]?.[order.status] || [];
                   return (
                     <article key={order.orderNumber} className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -518,6 +699,97 @@ function Admin() {
                     </article>
                   );
                 })}
+              </section>
+            )}
+
+            {activeTab === "Laporan" && (
+              <section className="mt-6 space-y-5">
+                <div className="flex flex-wrap items-end gap-3 rounded-xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
+                  <label className="text-sm font-bold">
+                    Pilih bulan laporan
+                    <input
+                      type="month"
+                      value={reportMonth}
+                      onChange={(event) => {
+                        setReportMonth(event.target.value);
+                        setReport(null);
+                      }}
+                      className="mt-2 block rounded-lg border border-stone-300 bg-white p-3"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={reportLoading || !reportMonth}
+                    onClick={loadMonthlyReport}
+                    className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white disabled:opacity-50"
+                  >
+                    {reportLoading ? "Memuat laporan..." : "Tampilkan laporan"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!report}
+                    onClick={exportMonthlyPdf}
+                    className="rounded-lg border border-stone-300 px-5 py-3 font-bold disabled:opacity-50"
+                  >
+                    Unduh PDF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!report}
+                    onClick={exportMonthlyExcel}
+                    className="rounded-lg border border-stone-300 px-5 py-3 font-bold disabled:opacity-50"
+                  >
+                    Unduh Excel
+                  </button>
+                </div>
+                {report && (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
+                        <p className="text-sm font-bold text-stone-500">Pesanan terbayar · {report.month}</p>
+                        <p className="mt-2 text-3xl font-black">{report.orderCount}</p>
+                      </article>
+                      <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
+                        <p className="text-sm font-bold text-stone-500">Total penjualan</p>
+                        <p className="mt-2 text-3xl font-black text-[#e7007d]">{formatRupiah(report.salesTotal)}</p>
+                      </article>
+                      <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200">
+                        <p className="text-sm font-bold text-stone-500">Total fee</p>
+                        <p className="mt-2 text-3xl font-black text-[#8136be]">{formatRupiah(report.platformFeeTotal)}</p>
+                      </article>
+                    </div>
+                    {report.orders.length ? (
+                      <div className="overflow-x-auto rounded-xl bg-white shadow-sm ring-1 ring-stone-200">
+                        <table className="w-full min-w-[720px] text-left text-sm">
+                          <thead className="bg-stone-50 text-xs uppercase text-stone-500">
+                            <tr>
+                              <th className="px-4 py-3">Tanggal</th>
+                              <th className="px-4 py-3">No. pesanan</th>
+                              <th className="px-4 py-3">Layanan</th>
+                              <th className="px-4 py-3">Status</th>
+                              <th className="px-4 py-3 text-right">Total</th>
+                              <th className="px-4 py-3 text-right">Fee</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.orders.map((order) => (
+                              <tr key={order.orderNumber} className="border-t border-stone-100">
+                                <td className="px-4 py-3">{formatReportDate(order.createdAt)}</td>
+                                <td className="px-4 py-3 font-bold">{order.orderNumber}</td>
+                                <td className="px-4 py-3">{order.serviceMode}</td>
+                                <td className="px-4 py-3">{order.status}</td>
+                                <td className="px-4 py-3 text-right">{formatRupiah(order.total)}</td>
+                                <td className="px-4 py-3 text-right">{formatRupiah(order.platformFee)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="rounded-xl bg-white p-6 text-center text-stone-500">Tidak ada pesanan lunas pada bulan ini.</p>
+                    )}
+                  </>
+                )}
               </section>
             )}
 
@@ -590,6 +862,7 @@ function Admin() {
                   </button>
                 </form>
 
+                {identity?.role === "developer" && (
                 <form onSubmit={saveOperatorPassword} className="space-y-4 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
                   <div>
                     <h2 className="text-xl font-black">Akun Operasional bersama</h2>
@@ -609,6 +882,7 @@ function Admin() {
                     {operatorConfigured ? "Ganti password Operasional" : "Aktifkan akun Operasional"}
                   </button>
                 </form>
+                )}
 
                 {store && (
                   <form onSubmit={saveStore} className="space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
@@ -617,29 +891,33 @@ function Admin() {
                       Terima pesanan
                       <input type="checkbox" name="ordersOpen" defaultChecked={store.ordersOpen} className="h-5 w-5 accent-[#8136be]" />
                     </label>
-                    <fieldset>
-                      <legend className="font-bold">Metode pembayaran online</legend>
-                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                        <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
-                          <input type="radio" name="paymentMode" value="manual" defaultChecked={store.paymentMode !== "automatic"} />
-                          <span><b>Midtrans tidak aktif</b><small className="block text-stone-500">QRIS manual tidak tersedia; pelanggan masih dapat memilih bayar di tempat.</small></span>
+                    {identity?.role === "developer" && (
+                      <>
+                        <fieldset>
+                          <legend className="font-bold">Metode pembayaran online</legend>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
+                              <input type="radio" name="paymentMode" value="manual" defaultChecked={store.paymentMode !== "automatic"} />
+                              <span><b>Midtrans tidak aktif</b><small className="block text-stone-500">QRIS manual tidak tersedia; pelanggan masih dapat memilih bayar di tempat.</small></span>
+                            </label>
+                            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
+                              <input type="radio" name="paymentMode" value="automatic" defaultChecked={store.paymentMode === "automatic"} />
+                              <span><b>Midtrans Snap</b><small className="block text-stone-500">Pelanggan dapat memilih Snap atau bayar di tempat.</small></span>
+                            </label>
+                          </div>
+                        </fieldset>
+                        <label className="block text-sm font-bold">
+                          URL gambar QRIS statis
+                          <input name="manualQrisUrl" type="text" defaultValue={store.manualQrisUrl} placeholder="https://... atau /qris.png" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                          <span className="mt-1 block font-normal text-stone-500">Pengaturan ini untuk QRIS manual lama dan tidak ditampilkan pada checkout.</span>
                         </label>
-                        <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-300 p-3">
-                          <input type="radio" name="paymentMode" value="automatic" defaultChecked={store.paymentMode === "automatic"} />
-                          <span><b>Midtrans Snap</b><small className="block text-stone-500">Pelanggan dapat memilih Snap atau bayar di tempat.</small></span>
-                        </label>
-                      </div>
-                    </fieldset>
-                    <label className="block text-sm font-bold">
-                      URL gambar QRIS statis
-                      <input name="manualQrisUrl" type="text" defaultValue={store.manualQrisUrl} placeholder="https://... atau /qris.png" className="mt-2 w-full rounded-lg border border-stone-300 p-3 font-normal" />
-                      <span className="mt-1 block font-normal text-stone-500">Pengaturan ini untuk QRIS manual lama dan tidak ditampilkan pada checkout.</span>
-                    </label>
-                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Aktifkan Midtrans Snap untuk menawarkan pembayaran online. Metode yang muncul di Snap mengikuti akun Midtrans. Pastikan MIDTRANS_SERVER_KEY, mode Sandbox/Production, dan URL webhook Worker sudah sesuai. Bayar di tempat tetap tersedia.</p>
+                        <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Aktifkan Midtrans Snap untuk menawarkan pembayaran online. Metode yang muncul di Snap mengikuti akun Midtrans. Pastikan MIDTRANS_SERVER_KEY, mode Sandbox/Production, dan URL webhook Worker sudah sesuai. Bayar di tempat tetap tersedia.</p>
+                      </>
+                    )}
                     <button className="rounded-lg bg-[#8136be] px-5 py-3 font-bold text-white">Simpan pengaturan</button>
                   </form>
                 )}
-                {telegram && (
+                {identity?.role === "developer" && telegram && (
                   <form onSubmit={saveTelegramRoles} className="space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
                     <div>
                       <h2 className="text-xl font-black">Notifikasi Telegram</h2>

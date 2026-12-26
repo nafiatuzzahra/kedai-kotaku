@@ -363,6 +363,48 @@ test("akun Operasional tidak dapat mengakses ringkasan omzet atau pengaturan", a
   assert.equal(ownerAccount.status, 403);
 });
 
+test("akses laporan dan perubahan status dibatasi sesuai peran", async () => {
+  const db = new MemoryAdminDb({ initialized: true, operator: true });
+  const makeCookie = (username, role) => createAdminSessionCookie({
+    username,
+    role,
+    sessionVersion: 0,
+  }, new Request("https://kedai.test/"), env).then(cookiePair);
+  const ownerCookie = await makeCookie(env.ADMIN_USERNAME, "owner");
+  const operatorCookie = await makeCookie("operasional", "operator");
+
+  const report = await worker.fetch(requestWithCookie("/api/admin/reports/monthly?month=2026-06", ownerCookie), {
+    ...env,
+    DB: db,
+  });
+  assert.equal(report.status, 200);
+  assert.deepEqual(await report.json(), {
+    month: "2026-06",
+    orderCount: 0,
+    salesTotal: 0,
+    platformFeeTotal: 0,
+    orders: [],
+  });
+
+  const operatorReport = await worker.fetch(requestWithCookie("/api/admin/reports/monthly?month=2026-06", operatorCookie), {
+    ...env,
+    DB: db,
+  });
+  assert.equal(operatorReport.status, 403);
+
+  const markPaid = (cookie, status) => worker.fetch(requestWithCookie(
+    "/api/admin/orders/KOTAKU-123/status",
+    cookie,
+    {
+      method: "POST",
+      headers: { origin: "https://kedai.test", "content-type": "application/json" },
+      body: JSON.stringify({ status }),
+    },
+  ), { ...env, DB: db });
+  assert.equal((await markPaid(ownerCookie, "LUNAS")).status, 403);
+  assert.equal((await markPaid(operatorCookie, "SELESAI")).status, 403);
+});
+
 test("Owner dapat mengganti password dan sesi lama langsung dicabut", async () => {
   const db = new MemoryAdminDb({ initialized: true });
   const cookie = cookiePair(await createAdminSessionCookie({
