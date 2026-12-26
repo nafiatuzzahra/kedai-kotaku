@@ -401,6 +401,7 @@ async function createOrder(request, db, env) {
       snapToken: snap.snapToken,
       snapRedirectUrl: snap.snapRedirectUrl,
       snapJsUrl: midtransSnapJsUrl(env.MIDTRANS_IS_PRODUCTION === "true"),
+      snapClientKey: env.MIDTRANS_CLIENT_KEY,
     } : {}),
     notificationWarning,
   }, 201);

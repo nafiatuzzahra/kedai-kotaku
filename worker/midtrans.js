@@ -16,6 +16,11 @@ export async function createMidtransSnapToken(env, order) {
     error.status = 503;
     throw error;
   }
+  if (!env.MIDTRANS_CLIENT_KEY) {
+    const error = new Error("MIDTRANS_CLIENT_KEY belum dikonfigurasi.");
+    error.status = 503;
+    throw error;
+  }
   const isProduction = env.MIDTRANS_IS_PRODUCTION === "true";
   const response = await fetch(`${midtransApiBase(isProduction)}/snap/v1/transactions`, {
     method: "POST",

@@ -145,14 +145,14 @@ function Cart({
         setPaymentFeedback({ kind: "status", message: "Bayar tunai saat pesanan diterima." });
         return;
       }
-      if (!createdOrder.snapToken || !createdOrder.snapJsUrl) {
+      if (!createdOrder.snapToken || !createdOrder.snapJsUrl || !createdOrder.snapClientKey) {
         setPaymentFeedback({
           kind: "error",
-          message: "Pesanan tercatat, tetapi Midtrans belum memberikan token pembayaran. Hubungi kedai sebelum mencoba lagi.",
+          message: "Midtrans belum dikonfigurasi lengkap untuk membuka pembayaran. Hubungi kedai sebelum mencoba lagi.",
         });
         return;
       }
-      payWithMidtrans(createdOrder.snapToken, createdOrder.snapJsUrl);
+      payWithMidtrans(createdOrder.snapToken, createdOrder.snapJsUrl, createdOrder.snapClientKey);
     } catch {
       setErrorMessage("Koneksi bermasalah. Pesanan dan pembayaran belum dapat diproses; silakan coba lagi.");
     } finally {
@@ -168,7 +168,7 @@ function Cart({
     onClearOrder();
   }
 
-  function payWithMidtrans(snapToken, snapJsUrl) {
+  function payWithMidtrans(snapToken, snapJsUrl, snapClientKey) {
     const existingScript = document.querySelector("script[data-midtrans-snap]");
     setPaymentFeedback({ kind: "status", message: "Menyiapkan jendela pembayaran Midtrans..." });
     const startPayment = () => {
@@ -200,12 +200,17 @@ function Cart({
       }
     };
     if (existingScript) {
+      if (existingScript.getAttribute("data-client-key") !== snapClientKey) {
+        setPaymentFeedback({ kind: "error", message: "Kunci Client Midtrans berbeda dari skrip yang sudah dimuat. Muat ulang halaman lalu coba kembali." });
+        return;
+      }
       startPayment();
       return;
     }
     const script = document.createElement("script");
     script.src = snapJsUrl;
     script.dataset.midtransSnap = "true";
+    script.setAttribute("data-client-key", snapClientKey);
     script.onload = startPayment;
     script.onerror = () => {
       script.remove();
@@ -259,7 +264,7 @@ function Cart({
                 </p>
               )}
               {serverOrder.snapToken && paymentFeedback?.kind !== "success" && serverOrder.status !== "LUNAS" && serverOrder.status !== "SELESAI" && (
-                <button type="button" onClick={() => payWithMidtrans(serverOrder.snapToken, serverOrder.snapJsUrl)} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white hover:bg-[#6d2aa2]">
+                <button type="button" onClick={() => payWithMidtrans(serverOrder.snapToken, serverOrder.snapJsUrl, serverOrder.snapClientKey)} className="w-full rounded-xl bg-[#8136be] py-3 font-bold text-white hover:bg-[#6d2aa2]">
                   Buka pembayaran Midtrans
                 </button>
               )}

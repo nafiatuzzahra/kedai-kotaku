@@ -49,7 +49,7 @@ Stok menu saat ini adalah penanda tersedia/habis, bukan hitungan unit. Status pe
 
 ### Midtrans Snap dan biaya layanan Rp1.000
 
-Di `/admin` > tab **Pengaturan**, pilih **Midtrans Snap** untuk mengaktifkan pembayaran online. Snap menampilkan metode yang tersedia dan aktif pada akun Midtrans, termasuk QRIS jika diaktifkan. Pelanggan juga dapat memilih pembayaran tunai di tempat, yang harus ditandai lunas oleh admin di Telegram setelah uang diterima. QRIS manual tidak tersedia di checkout. Untuk Sandbox/Production, Worker memerlukan Server Key yang sesuai dan Midtrans harus dapat mengakses endpoint webhook publik HTTPS.
+Di `/admin` > tab **Pengaturan**, pilih **Midtrans Snap** untuk mengaktifkan pembayaran online. Snap menampilkan metode yang tersedia dan aktif pada akun Midtrans, termasuk QRIS jika diaktifkan. Pelanggan juga dapat memilih pembayaran tunai di tempat, yang harus ditandai lunas oleh admin di Telegram setelah uang diterima. QRIS manual tidak tersedia di checkout. Untuk Sandbox/Production, Worker memerlukan Client Key dan Server Key dari environment Midtrans yang sama; Server Key hanya disimpan sebagai secret. Midtrans juga harus dapat mengakses endpoint webhook publik HTTPS.
 
 Pesanan baru menambahkan **biaya layanan Rp1.000** ke total. Biaya dihitung server-side, disimpan pada kolom `platform_fee`, dan dihitung sebagai pendapatan platform hanya ketika status pesanan berubah menjadi **LUNAS** atau **SELESAI**. Nilai pada pesanan lama tidak diubah. Dashboard admin menampilkan:
 
@@ -80,6 +80,7 @@ Untuk pengembangan lokal, Worker membaca `.dev.vars` melalui Wrangler; `.env.loc
 - Bootstrap Owner pertama: `ADMIN_USERNAME`, `ADMIN_PASSWORD`; setelah akun tersimpan, keduanya boleh dihapus dari `.dev.vars`.
 - Wajib terus tersedia: `ADMIN_SESSION_SECRET` (acak, minimal 32 karakter, berbeda dari password).
 - Wajib untuk pembuatan pesanan: `ORDER_RATE_LIMIT_SECRET`.
+- Untuk Midtrans Sandbox: `MIDTRANS_CLIENT_KEY`, `MIDTRANS_SERVER_KEY`, dan `MIDTRANS_IS_PRODUCTION=false`. Client Key berasal dari Sandbox > Settings > Access Keys; gunakan pasangan key Production dan `true` hanya saat benar-benar beralih ke Production.
 - Hanya jika memakai Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`.
 
 Variabel `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, dan `VITE_RESTAURANT_SLUG` tidak digunakan oleh aplikasi saat ini. Variabel lama `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, dan `ADMIN_EMAILS` juga tidak mengaktifkan login admin Worker. File `.env.local` dan `.dev.vars` tidak boleh di-commit; jangan menaruh password atau secret di variabel frontend berawalan `VITE_`.

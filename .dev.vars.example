@@ -8,7 +8,8 @@ ADMIN_SESSION_SECRET=
 # Secret acak untuk pembatasan pesanan.
 ORDER_RATE_LIMIT_SECRET=generate-a-unique-random-secret
 
-# Midtrans Sandbox; jangan gunakan Server Key di variabel frontend.
+# Midtrans Sandbox; Client Key dikirim ke Snap.js, Server Key tetap hanya di Worker.
+MIDTRANS_CLIENT_KEY=
 MIDTRANS_SERVER_KEY=
 MIDTRANS_IS_PRODUCTION=false
 

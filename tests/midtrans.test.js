@@ -13,7 +13,10 @@ test("Midtrans Snap memakai semua metode pembayaran yang aktif di akun", async (
     });
   };
   try {
-    const result = await createMidtransSnapToken({ MIDTRANS_SERVER_KEY: "test-key" }, {
+    const result = await createMidtransSnapToken({
+      MIDTRANS_SERVER_KEY: "test-server-key",
+      MIDTRANS_CLIENT_KEY: "test-client-key",
+    }, {
       orderNumber: "KK-TEST",
       total: 11_000,
       customerName: "Ana",
@@ -27,6 +30,13 @@ test("Midtrans Snap memakai semua metode pembayaran yang aktif di akun", async (
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("pembuatan token mensyaratkan Client Key untuk memuat Snap.js", async () => {
+  await assert.rejects(
+    createMidtransSnapToken({ MIDTRANS_SERVER_KEY: "test-server-key" }, {}),
+    (error) => error.status === 503 && /MIDTRANS_CLIENT_KEY/.test(error.message),
+  );
 });
 
 test("memetakan status transaksi Midtrans ke status pesanan", () => {
