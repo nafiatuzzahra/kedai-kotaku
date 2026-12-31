@@ -107,9 +107,9 @@ test("membatasi layanan antar ke pukul 09.00-17.00 WIB dan memeriksa lokasi", ()
   };
   const opensAt = new Date("2026-12-26T02:00:00.000Z");
   const order = calculateOrder(input, catalog, storeConfig, opensAt);
-  assert.equal(order.shippingFee, 5_000);
+  assert.equal(order.shippingFee, 2_000);
   assert.equal(order.platformFee, 1_000);
-  assert.equal(order.total, 39_000);
+  assert.equal(order.total, 36_000);
   assert.equal(order.deliveryLatitude, -7.362);
   assert.equal(order.deliveryLongitude, 109.9);
   assert.doesNotThrow(() => calculateOrder(

@@ -15,6 +15,9 @@ const settings = {
     { id: "arah kota", label: "Kota", fee: 5000 },
     { id: "arah unsiq", label: "Unsiq", fee: 5000 },
   ],
+  storeCoordinates: { latitude: -7.362, longitude: 109.9 },
+  deliveryBaseFee: 2000,
+  deliveryPerKm: 2000,
   minimumDeliveryItems: 3,
   serviceFee: 1000,
 };

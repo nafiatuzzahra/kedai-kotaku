@@ -33,6 +33,9 @@ const defaultStoreConfig = {
   manualQrisUrl: "/qris-manual.png",
   minimumDeliveryItems: settings.minimumDeliveryItems,
   deliveryLocations: settings.deliveryLocations,
+  storeCoordinates: settings.storeCoordinates,
+  deliveryBaseFee: settings.deliveryBaseFee,
+  deliveryPerKm: settings.deliveryPerKm,
 };
 
 function mapOrderRow(row) {
@@ -277,6 +280,9 @@ async function publicMenu(db) {
     ordersOpen: config.ordersOpen,
     paymentMode: config.paymentMode,
     manualQrisUrl: config.manualQrisUrl,
+    storeCoordinates: config.storeCoordinates,
+    deliveryBaseFee: config.deliveryBaseFee,
+    deliveryPerKm: config.deliveryPerKm,
   });
 }
 
@@ -604,6 +610,19 @@ async function updateStoreSettings(request, db) {
     error.status = 400;
     throw error;
   }
+  if (
+    !body.storeCoordinates
+    || typeof body.storeCoordinates.latitude !== "number"
+    || typeof body.storeCoordinates.longitude !== "number"
+    || body.storeCoordinates.latitude < -90
+    || body.storeCoordinates.latitude > 90
+    || body.storeCoordinates.longitude < -180
+    || body.storeCoordinates.longitude > 180
+  ) {
+    const error = new Error("Koordinat toko tidak valid.");
+    error.status = 400;
+    throw error;
+  }
   const manualQrisUrl = body.manualQrisUrl.trim();
   if (manualQrisUrl && !manualQrisUrl.startsWith("/")) {
     let parsed;
@@ -629,6 +648,13 @@ async function updateStoreSettings(request, db) {
     ordersOpen: body.ordersOpen,
     paymentMode: body.paymentMode,
     manualQrisUrl,
+    storeCoordinates: body.storeCoordinates || defaultStoreConfig.storeCoordinates,
+    deliveryBaseFee: Number.isFinite(Number(body.deliveryBaseFee))
+      ? Math.max(0, Math.round(Number(body.deliveryBaseFee)))
+      : defaultStoreConfig.deliveryBaseFee,
+    deliveryPerKm: Number.isFinite(Number(body.deliveryPerKm))
+      ? Math.max(0, Math.round(Number(body.deliveryPerKm)))
+      : defaultStoreConfig.deliveryPerKm,
   };
   await db.prepare(`
     INSERT INTO settings (key, value_json, updated_at) VALUES ('store', ?, ?)

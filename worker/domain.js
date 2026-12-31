@@ -1,5 +1,6 @@
 import settings from "../src/data/Setting.js";
 import { isDeliveryAvailableAt } from "../src/lib/delivery-hours.js";
+import { calculateDistanceKm, calculateDeliveryFee } from "../src/lib/delivery-fee.js";
 
 const STATUS = Object.freeze({
   pending: "MENUNGGU_PEMBAYARAN",
@@ -123,8 +124,13 @@ export function calculateOrder(input, catalog, storeConfig, now = new Date()) {
       throw invalid(`Layanan antar memerlukan minimal ${storeConfig.minimumDeliveryItems} item.`);
     }
     deliveryAddress = cleanText(input.deliveryAddress, 300, "Alamat pengiriman");
-    const location = storeConfig.deliveryLocations.find((item) => item.id === input.deliveryLocationId);
-    if (!location) throw invalid("Lokasi pengiriman tidak tersedia.");
+    if (
+      typeof input.deliveryLocationId === "string"
+      && input.deliveryLocationId
+      && !storeConfig.deliveryLocations?.some((item) => item.id === input.deliveryLocationId)
+    ) {
+      throw invalid("Lokasi pengiriman tidak tersedia.");
+    }
     const coordinates = input.deliveryCoordinates;
     if (
       !coordinates
@@ -141,8 +147,15 @@ export function calculateOrder(input, catalog, storeConfig, now = new Date()) {
     }
     deliveryLatitude = coordinates.latitude;
     deliveryLongitude = coordinates.longitude;
-    deliveryLocation = location.label;
-    shippingFee = location.fee;
+    const storeCoordinates = storeConfig.storeCoordinates || settings.storeCoordinates;
+    const distanceKm = calculateDistanceKm(storeCoordinates, coordinates);
+    if (distanceKm === null || !Number.isFinite(distanceKm)) throw invalid("Jarak dari toko ke lokasi pengiriman tidak dapat dihitung.");
+    deliveryLocation = `${distanceKm.toFixed(1)} km dari kedai`;
+    shippingFee = calculateDeliveryFee(
+      distanceKm,
+      storeConfig.deliveryBaseFee ?? settings.deliveryBaseFee,
+      storeConfig.deliveryPerKm ?? settings.deliveryPerKm,
+    );
   }
 
   return {

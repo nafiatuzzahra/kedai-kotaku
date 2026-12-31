@@ -21,8 +21,11 @@ function RecenterMap({ center }) {
   return null;
 }
 
-function DeliveryLocationPicker({ value, onChange }) {
-  const [center, setCenter] = useState(defaultCenter);
+function DeliveryLocationPicker({ value, onChange, storeCoordinates }) {
+  const mapStoreCoordinates = storeCoordinates
+    ? [storeCoordinates.latitude, storeCoordinates.longitude]
+    : defaultCenter;
+  const [center, setCenter] = useState(mapStoreCoordinates);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState("");
 
@@ -66,6 +69,11 @@ function DeliveryLocationPicker({ value, onChange }) {
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
           <MapClickHandler onSelect={onChange} />
+          <CircleMarker
+            center={mapStoreCoordinates}
+            radius={8}
+            pathOptions={{ color: "#fff", weight: 3, fillColor: "#8136be", fillOpacity: 1 }}
+          />
           {value && (
             <CircleMarker
               center={[value.latitude, value.longitude]}

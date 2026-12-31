@@ -428,6 +428,20 @@ function Admin() {
           ordersOpen: formData.get("ordersOpen") === "on",
           paymentMode: formData.get("paymentMode") || store.paymentMode,
           manualQrisUrl: formData.get("manualQrisUrl") || store.manualQrisUrl,
+          storeCoordinates: {
+            latitude: formData.get("storeLatitude") === null
+              ? (store.storeCoordinates?.latitude ?? -7.362)
+              : Number(formData.get("storeLatitude")),
+            longitude: formData.get("storeLongitude") === null
+              ? (store.storeCoordinates?.longitude ?? 109.9)
+              : Number(formData.get("storeLongitude")),
+          },
+          deliveryBaseFee: formData.get("deliveryBaseFee") === null
+            ? (store.deliveryBaseFee ?? 2000)
+            : Number(formData.get("deliveryBaseFee")),
+          deliveryPerKm: formData.get("deliveryPerKm") === null
+            ? (store.deliveryPerKm ?? 2000)
+            : Number(formData.get("deliveryPerKm")),
         }),
       });
       setStore(nextStore);
@@ -929,6 +943,26 @@ function Admin() {
                     </label>
                     {identity?.role === "developer" && (
                       <>
+                        <fieldset className="grid gap-3 rounded-xl border border-stone-200 p-4 sm:grid-cols-2">
+                          <legend className="px-2 text-sm font-black text-[#8136be]">Ongkir berdasarkan jarak</legend>
+                          <label className="text-sm font-bold">
+                            Ongkir minimum (Rp)
+                            <input name="deliveryBaseFee" type="number" min="0" step="100" defaultValue={store.deliveryBaseFee ?? 2000} className="mt-1 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                          </label>
+                          <label className="text-sm font-bold">
+                            Tarif per kilometer (Rp)
+                            <input name="deliveryPerKm" type="number" min="0" step="100" defaultValue={store.deliveryPerKm ?? 2000} className="mt-1 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                          </label>
+                          <label className="text-sm font-bold">
+                            Latitude toko
+                            <input name="storeLatitude" type="number" step="any" defaultValue={store.storeCoordinates?.latitude ?? -7.362} className="mt-1 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                          </label>
+                          <label className="text-sm font-bold">
+                            Longitude toko
+                            <input name="storeLongitude" type="number" step="any" defaultValue={store.storeCoordinates?.longitude ?? 109.9} className="mt-1 w-full rounded-lg border border-stone-300 p-3 font-normal" />
+                          </label>
+                          <p className="sm:col-span-2 text-xs font-normal text-stone-500">Rumus: ongkir minimum + jarak dibulatkan ke atas (km) x tarif per kilometer.</p>
+                        </fieldset>
                         <fieldset>
                           <legend className="font-bold">Metode pembayaran online</legend>
                           <div className="mt-2 grid gap-2 sm:grid-cols-2">

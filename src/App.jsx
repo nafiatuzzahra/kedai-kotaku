@@ -20,6 +20,9 @@ function Storefront() {
   const [paymentConfig, setPaymentConfig] = useState({
     paymentMode: "manual",
     manualQrisUrl: "/qris-manual.png",
+    storeCoordinates: { latitude: -7.362, longitude: 109.9 },
+    deliveryBaseFee: 2000,
+    deliveryPerKm: 2000,
   });
   const cartCount = useMemo(
     () => cart.reduce((total, item) => total + item.quantity, 0),

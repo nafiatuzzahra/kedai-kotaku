@@ -27,6 +27,9 @@ function Menu({ onAddToCart, onPaymentConfigChange }) {
             manualQrisUrl: typeof data.manualQrisUrl === "string" && data.manualQrisUrl
               ? data.manualQrisUrl
               : "/qris-manual.png",
+            storeCoordinates: data.storeCoordinates,
+            deliveryBaseFee: data.deliveryBaseFee,
+            deliveryPerKm: data.deliveryPerKm,
           });
         }
         if (activeRequest && Array.isArray(data.items) && data.items.length) {

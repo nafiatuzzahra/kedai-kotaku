@@ -3,6 +3,7 @@ import { FaTrash, FaWhatsapp } from "react-icons/fa";
 import settings from "../../data/Setting";
 import { deliveryHours, isDeliveryAvailableAt } from "../../lib/delivery-hours";
 import { createOrder, createWhatsAppUrl } from "../../lib/orders";
+import { calculateDistanceKm, calculateDeliveryFee } from "../../lib/delivery-fee";
 import DeliveryLocationPicker from "./DeliveryLocationPicker";
 
 function Cart({
@@ -17,15 +18,26 @@ function Cart({
   onCustomerPhoneChange,
   onServiceModeChange,
   onDeliveryAddressChange,
-  onShippingRuleChange,
   onClearOrder,
   open,
   onClose,
   onUpdate,
   onRemove,
 }) {
-  const deliveryLocation = settings.deliveryLocations.find((location) => location.id === shippingRuleId);
-  const shippingFee = serviceMode === "antar" ? (deliveryLocation?.fee || 0) : 0;
+  const storeCoordinates = paymentConfig.storeCoordinates || settings.storeCoordinates;
+  const deliveryDistanceKm = serviceMode === "antar" && deliveryPoint
+    ? calculateDistanceKm(storeCoordinates, deliveryPoint)
+    : null;
+  const shippingFee = serviceMode === "antar" && deliveryDistanceKm !== null
+    ? calculateDeliveryFee(
+        deliveryDistanceKm,
+        paymentConfig.deliveryBaseFee ?? settings.deliveryBaseFee,
+        paymentConfig.deliveryPerKm ?? settings.deliveryPerKm,
+      )
+    : 0;
+  const deliveryLocation = deliveryDistanceKm !== null
+    ? `${deliveryDistanceKm.toFixed(1)} km dari kedai`
+    : "";
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity), 0);
   const deliveryEligible = itemCount >= settings.minimumDeliveryItems;
   const [deliveryPoint, setDeliveryPoint] = useState(null);
@@ -388,17 +400,6 @@ function Cart({
                 </fieldset>
                 {serviceMode === "antar" && (
                   <div className="grid gap-3">
-                    <fieldset>
-                      <legend className="text-xs font-black tracking-wide text-[#8136be]">LOKASI PENGIRIMAN</legend>
-                      <div className="mt-2 grid gap-2">
-                        {settings.deliveryLocations.map((location) => (
-                          <label key={location.id} className={`cursor-pointer rounded-lg border p-3 text-sm font-bold ${shippingRuleId === location.id ? "border-[#8136be] bg-purple-50 text-[#8136be]" : "border-pink-200 bg-white text-stone-700"}`}>
-                            <input type="radio" name="delivery-location" value={location.id} checked={shippingRuleId === location.id} onChange={() => onShippingRuleChange(location.id)} className="mr-2" />
-                            {location.label} — Rp {location.fee.toLocaleString("id-ID")}
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
                     <label className="text-xs font-black tracking-wide text-[#8136be]">
                       ALAMAT LENGKAP
                       <textarea value={deliveryAddress} onChange={(event) => onDeliveryAddressChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" rows="2" placeholder="Nama jalan, gedung, atau patokan" />
@@ -406,7 +407,17 @@ function Cart({
                     <fieldset>
                       <legend className="text-xs font-black tracking-wide text-[#8136be]">TITIK LOKASI PENGANTARAN</legend>
                       <div className="mt-2">
-                        <DeliveryLocationPicker value={deliveryPoint} onChange={setDeliveryPoint} />
+                        <DeliveryLocationPicker
+                          value={deliveryPoint}
+                          onChange={setDeliveryPoint}
+                          storeCoordinates={storeCoordinates}
+                        />
+                        {deliveryDistanceKm !== null && (
+                          <div className="mt-2 rounded-lg bg-purple-50 p-3 text-sm text-purple-900">
+                            <b>Jarak: {deliveryDistanceKm.toFixed(1)} km</b>
+                            <span className="block font-semibold">Ongkir: Rp {shippingFee.toLocaleString("id-ID")}</span>
+                          </div>
+                        )}
                       </div>
                     </fieldset>
                   </div>
