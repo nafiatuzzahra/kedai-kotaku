@@ -114,8 +114,8 @@ function Cart({
       } catch {
         if (active) {
           setPaymentFeedback({
-            kind: "error",
-            message: "Status pembayaran belum dapat diperiksa. Halaman akan mencoba kembali otomatis.",
+            kind: "status",
+            message: "Menunggu konfirmasi pembayaran dari kedai...",
           });
         }
       }
@@ -135,6 +135,9 @@ function Cart({
   const paymentSucceeded = paymentFeedback?.kind === "success"
     || serverOrder?.status === "LUNAS"
     || serverOrder?.status === "SELESAI";
+  const showManualQrisCheckout = serverOrder?.paymentMethod === "qris"
+    && serverOrder?.paymentMode === "manual"
+    && Boolean(serverOrder.manualQrisUrl);
 
   async function submitOrder() {
     if (!canSend || !order || submitting) return;
@@ -302,6 +305,55 @@ function Cart({
                 <p role="status" aria-live="polite" className="rounded-xl bg-green-50 p-3 text-sm font-semibold text-green-800">
                   {paymentFeedback?.message || "Pembayaran berhasil. Silakan menunggu pesanan."}
                 </p>
+              ) : showManualQrisCheckout ? (
+                <>
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4 text-left shadow-sm">
+                    <p className="text-xs font-black uppercase tracking-wide text-stone-500">Total pembayaran</p>
+                    <p className="mt-1 text-2xl font-black text-[#37251f]">
+                      {`Rp ${serverOrder.total.toLocaleString("id-ID")}`}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-purple-50 p-4 text-left">
+                    <p className="text-sm font-black text-purple-950">Cara membayar</p>
+                    <ol className="mt-3 space-y-3 text-sm font-medium text-purple-950">
+                      <li className="flex gap-3">
+                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-xs font-black text-[#8136be]">1</span>
+                        <span>Pindai QRIS di bawah dan selesaikan pembayaran.</span>
+                      </li>
+                      <li className="flex gap-3">
+                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-xs font-black text-[#8136be]">2</span>
+                        <span>Konfirmasi lewat WhatsApp dan lampirkan bukti pembayaran.</span>
+                      </li>
+                    </ol>
+                  </div>
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                    <img
+                      src={serverOrder.manualQrisUrl}
+                      alt="QRIS manual Kedai KotaKu"
+                      className="mx-auto h-auto w-full max-w-[240px] rounded-lg"
+                    />
+                    <a
+                      href={serverOrder.manualQrisUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-3 inline-block text-sm font-bold text-[#8136be] underline underline-offset-2"
+                    >
+                      Buka QRIS ukuran penuh
+                    </a>
+                  </div>
+                  <a
+                    href={createWhatsAppUrl(settings.whatsapp, serverOrder)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-3 font-bold text-white transition hover:bg-green-700"
+                  >
+                    <FaWhatsapp size={20} />
+                    Sudah bayar? Konfirmasi via WhatsApp
+                  </a>
+                  <p role="status" aria-live="polite" className="rounded-xl bg-stone-100 p-3 text-sm font-medium text-stone-700">
+                    {paymentFeedback?.message || "Setelah mengirim bukti pembayaran, tunggu konfirmasi dari kedai."}
+                  </p>
+                </>
               ) : (
                 <>
                   <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">
@@ -314,27 +366,9 @@ function Cart({
                         : "Pesanan tercatat, tetapi pembayaran belum siap dibuka."}
                   </p>
                   <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
-                  {serverOrder.paymentMethod === "qris" && serverOrder.paymentMode === "manual" && serverOrder.manualQrisUrl && (
-                    <>
-                      <a href={serverOrder.manualQrisUrl} target="_blank" rel="noreferrer" className="mx-auto block w-full max-w-xs">
-                        <img src={serverOrder.manualQrisUrl} alt="QRIS manual Kedai KotaKu" className="w-full rounded-xl border border-stone-200 bg-white" />
-                        <span className="mt-2 block text-sm font-bold text-[#8136be]">Buka gambar QRIS</span>
-                      </a>
-                      <a
-                        href={createWhatsAppUrl(settings.whatsapp, serverOrder)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 py-3 font-bold text-white hover:bg-green-700"
-                      >
-                        <FaWhatsapp size={20} />
-                        Sudah bayar? Konfirmasi via WhatsApp
-                      </a>
-                      <p className="text-xs text-stone-500">Kirim pesan yang sudah disiapkan, lalu lampirkan bukti pembayaran agar kedai dapat memproses pesanan.</p>
-                    </>
-                  )}
                 </>
               )}
-              {!paymentSucceeded && paymentFeedback && (
+              {!paymentSucceeded && paymentFeedback && !showManualQrisCheckout && (
                 <p
                   role={paymentFeedback.kind === "error" ? "alert" : "status"}
                   aria-live="polite"
