@@ -59,8 +59,8 @@ function Cart({
           serviceMode,
           deliveryAddress,
           shippingFee,
-          shippingLabel: deliveryLocation?.label || "",
-          deliveryLocation: deliveryLocation?.label || "",
+          shippingLabel: deliveryLocation,
+          deliveryLocation,
         })
       : null),
     [canSend, customerName, customerPhone, items, serviceMode, deliveryAddress, shippingFee, deliveryLocation],
