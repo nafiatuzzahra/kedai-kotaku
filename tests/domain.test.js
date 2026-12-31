@@ -97,6 +97,7 @@ test("membatasi layanan antar ke pukul 09.00-17.00 WIB dan memeriksa lokasi", ()
     serviceMode: "antar",
     deliveryAddress: "Jl. Argopeni",
     deliveryLocationId: "arah kota",
+    deliveryCoordinates: { latitude: -7.362, longitude: 109.9 },
     items: [{
       menuId: "minuman-test",
       variantId: "regular",
@@ -109,6 +110,8 @@ test("membatasi layanan antar ke pukul 09.00-17.00 WIB dan memeriksa lokasi", ()
   assert.equal(order.shippingFee, 5_000);
   assert.equal(order.platformFee, 1_000);
   assert.equal(order.total, 39_000);
+  assert.equal(order.deliveryLatitude, -7.362);
+  assert.equal(order.deliveryLongitude, 109.9);
   assert.doesNotThrow(() => calculateOrder(
     input,
     catalog,
@@ -132,6 +135,16 @@ test("membatasi layanan antar ke pukul 09.00-17.00 WIB dan memeriksa lokasi", ()
     () => calculateOrder({ ...input, deliveryLocationId: "invalid" }, catalog, storeConfig, opensAt),
     (error) => error.status === 400,
   );
+  for (const deliveryCoordinates of [
+    undefined,
+    { latitude: 91, longitude: 109.9 },
+    { latitude: -7.362, longitude: Infinity },
+  ]) {
+    assert.throws(
+      () => calculateOrder({ ...input, deliveryCoordinates }, catalog, storeConfig, opensAt),
+      (error) => error.status === 400,
+    );
+  }
 });
 
 test("membatasi transisi status order manual", () => {

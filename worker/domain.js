@@ -112,6 +112,8 @@ export function calculateOrder(input, catalog, storeConfig, now = new Date()) {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   let deliveryAddress = "";
   let deliveryLocation = "";
+  let deliveryLatitude = null;
+  let deliveryLongitude = null;
   let shippingFee = 0;
   if (serviceMode === "antar") {
     if (!isDeliveryAvailableAt(now)) {
@@ -123,6 +125,22 @@ export function calculateOrder(input, catalog, storeConfig, now = new Date()) {
     deliveryAddress = cleanText(input.deliveryAddress, 300, "Alamat pengiriman");
     const location = storeConfig.deliveryLocations.find((item) => item.id === input.deliveryLocationId);
     if (!location) throw invalid("Lokasi pengiriman tidak tersedia.");
+    const coordinates = input.deliveryCoordinates;
+    if (
+      !coordinates
+      || typeof coordinates.latitude !== "number"
+      || !Number.isFinite(coordinates.latitude)
+      || coordinates.latitude < -90
+      || coordinates.latitude > 90
+      || typeof coordinates.longitude !== "number"
+      || !Number.isFinite(coordinates.longitude)
+      || coordinates.longitude < -180
+      || coordinates.longitude > 180
+    ) {
+      throw invalid("Titik lokasi pengantaran tidak valid.");
+    }
+    deliveryLatitude = coordinates.latitude;
+    deliveryLongitude = coordinates.longitude;
     deliveryLocation = location.label;
     shippingFee = location.fee;
   }
@@ -134,6 +152,8 @@ export function calculateOrder(input, catalog, storeConfig, now = new Date()) {
     paymentMethod,
     deliveryAddress,
     deliveryLocation,
+    deliveryLatitude,
+    deliveryLongitude,
     items,
     subtotal,
     shippingFee,

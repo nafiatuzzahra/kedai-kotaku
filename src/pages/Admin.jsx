@@ -692,6 +692,19 @@ function Admin() {
                         <p><b>Pemesan:</b> {order.customerName} · <a className="text-[#8136be] underline" href={`https://wa.me/${order.customerPhone}`} target="_blank" rel="noreferrer">{order.customerPhone}</a></p>
                         <p><b>Layanan:</b> {order.serviceMode === "antar" ? `Antar · ${order.deliveryLocation}` : order.serviceMode}</p>
                         {order.deliveryAddress && <p className="sm:col-span-2"><b>Alamat:</b> {order.deliveryAddress}</p>}
+                        {Number.isFinite(order.deliveryLatitude) && Number.isFinite(order.deliveryLongitude) && (
+                          <p className="sm:col-span-2">
+                            <b>Titik lokasi:</b>{" "}
+                            <a
+                              className="font-bold text-[#8136be] underline"
+                              href={`https://maps.google.com/?q=${order.deliveryLatitude},${order.deliveryLongitude}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Buka di Google Maps
+                            </a>
+                          </p>
+                        )}
                       </div>
                       <ul className="mt-3 space-y-1 border-t border-stone-100 pt-3 text-sm">
                         {order.items.map((item, index) => (

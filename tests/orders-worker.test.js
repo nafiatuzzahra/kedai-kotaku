@@ -150,10 +150,13 @@ test("pesanan QRIS manual tersimpan tanpa Midtrans dan mengembalikan gambar QR",
       body: JSON.stringify({
         customerName: "Ana",
         customerPhone: "08123456789",
-        serviceMode: "bawa-pulang",
+        serviceMode: "antar",
+        deliveryAddress: "Jl. Argopeni",
+        deliveryLocationId: "arah kota",
+        deliveryCoordinates: { latitude: -7.362, longitude: 109.9 },
         paymentMethod: "qris",
         website: "",
-        items: [{ menuId: menu.id, variantId: "regular", quantity: 1, options: [] }],
+        items: [{ menuId: menu.id, variantId: "regular", quantity: 3, options: [] }],
       }),
     }), {
       DB: db,
@@ -166,13 +169,18 @@ test("pesanan QRIS manual tersimpan tanpa Midtrans dan mengembalikan gambar QR",
     assert.equal(order.paymentMode, "manual");
     assert.equal(order.paymentMethod, "qris");
     assert.equal(order.manualQrisUrl, "/qris-manual.png");
+    assert.equal(order.deliveryLatitude, -7.362);
+    assert.equal(order.deliveryLongitude, 109.9);
     assert.equal(order.snapToken, undefined);
     const insert = savedStatements.find((statement) => statement.query.includes("INSERT INTO orders"));
     assert.ok(insert);
     assert.equal(insert.values[11], 0);
     assert.equal(insert.values[12], "qris");
+    assert.equal(insert.values[16], -7.362);
+    assert.equal(insert.values[17], 109.9);
     assert.equal(telegramMessages.length, 1);
     assert.match(telegramMessages[0].text, /Pembayaran: QRIS manual/);
+    assert.match(telegramMessages[0].text, /https:\/\/maps\.google\.com\/\?q=-7\.362,109\.9/);
     assert.equal(telegramMessages[0].reply_markup.inline_keyboard[0][0].text, "Tandai Lunas");
   } finally {
     globalThis.fetch = originalFetch;

@@ -40,3 +40,23 @@ test("konfirmasi pesanan QRIS manual menyiapkan pesan WhatsApp dan instruksi buk
   assert.match(message, /Bukti pembayaran akan saya lampirkan/);
   assert.match(message, /Total: Rp 11\.000/);
 });
+
+test("pesanan antar menyertakan tautan titik lokasi di WhatsApp", () => {
+  const url = new URL(createWhatsAppUrl("6285165932721", {
+    id: "KK-TEST-DELIVERY",
+    customerName: "Ana",
+    customerPhone: "628123456789",
+    serviceMode: "antar",
+    deliveryLocation: "Kota",
+    deliveryAddress: "Jl. Argopeni",
+    deliveryLatitude: -7.362,
+    deliveryLongitude: 109.9,
+    paymentMethod: "cash",
+    items: [{ name: "Minuman", variant: "Regular", options: [], quantity: 3, note: "" }],
+    subtotal: 30_000,
+    shippingFee: 5_000,
+    platformFee: 1_000,
+    total: 36_000,
+  }));
+  assert.match(url.searchParams.get("text"), /Titik pengantaran: https:\/\/maps\.google\.com\/\?q=-7\.362,109\.9/);
+});

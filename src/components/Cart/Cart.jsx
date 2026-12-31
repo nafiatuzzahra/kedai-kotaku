@@ -3,6 +3,7 @@ import { FaTrash, FaWhatsapp } from "react-icons/fa";
 import settings from "../../data/Setting";
 import { deliveryHours, isDeliveryAvailableAt } from "../../lib/delivery-hours";
 import { createOrder, createWhatsAppUrl } from "../../lib/orders";
+import DeliveryLocationPicker from "./DeliveryLocationPicker";
 
 function Cart({
   items,
@@ -27,6 +28,7 @@ function Cart({
   const shippingFee = serviceMode === "antar" ? (deliveryLocation?.fee || 0) : 0;
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity), 0);
   const deliveryEligible = itemCount >= settings.minimumDeliveryItems;
+  const [deliveryPoint, setDeliveryPoint] = useState(null);
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const deliveryAvailable = isDeliveryAvailableAt(currentTime);
   const canSend = Boolean(
@@ -34,7 +36,7 @@ function Cart({
       && customerPhone.trim()
       && items.length
       && serviceMode
-      && (serviceMode !== "antar" || (deliveryAvailable && deliveryEligible && deliveryAddress.trim() && deliveryLocation)),
+      && (serviceMode !== "antar" || (deliveryAvailable && deliveryEligible && deliveryAddress.trim() && deliveryLocation && deliveryPoint)),
   );
   const order = useMemo(
     () => (canSend
@@ -140,6 +142,7 @@ function Cart({
           serviceMode,
           deliveryAddress,
           deliveryLocationId: shippingRuleId,
+          deliveryCoordinates: serviceMode === "antar" ? deliveryPoint : null,
           paymentMethod,
           website,
           items: items.map((item) => ({
@@ -166,10 +169,6 @@ function Cart({
         return;
       }
       if (createdOrder.paymentMode === "manual") {
-        setPaymentFeedback({
-          kind: "status",
-          message: "Scan QRIS di bawah dan bayar sesuai total. Kedai akan mengonfirmasi pembayaran.",
-        });
         return;
       }
       if (!createdOrder.snapToken || !createdOrder.snapJsUrl || !createdOrder.snapClientKey) {
@@ -297,7 +296,7 @@ function Cart({
                     {serverOrder.paymentMethod === "cash"
                       ? "Pesanan tercatat. Bayar tunai saat pesanan diterima."
                       : serverOrder.paymentMode === "manual"
-                        ? "Scan QRIS ini dan bayar sesuai total. Kedai akan mengonfirmasi pembayaran secara manual."
+                        ? "Pesanan tercatat."
                         : serverOrder.snapToken
                         ? "Pesanan tercatat. Selesaikan pembayaran melalui Midtrans."
                         : "Pesanan tercatat, tetapi pembayaran belum siap dibuka."}
@@ -404,6 +403,12 @@ function Cart({
                       ALAMAT LENGKAP
                       <textarea value={deliveryAddress} onChange={(event) => onDeliveryAddressChange(event.target.value)} className="mt-2 w-full rounded-lg border border-pink-200 bg-white p-3 text-sm font-semibold normal-case text-stone-800 outline-none" rows="2" placeholder="Nama jalan, gedung, atau patokan" />
                     </label>
+                    <fieldset>
+                      <legend className="text-xs font-black tracking-wide text-[#8136be]">TITIK LOKASI PENGANTARAN</legend>
+                      <div className="mt-2">
+                        <DeliveryLocationPicker value={deliveryPoint} onChange={setDeliveryPoint} />
+                      </div>
+                    </fieldset>
                   </div>
                 )}
                 <fieldset>

@@ -43,6 +43,8 @@ function mapOrderRow(row) {
     serviceMode: row.service_mode,
     deliveryAddress: row.delivery_address,
     deliveryLocation: row.delivery_location,
+    deliveryLatitude: row.delivery_latitude,
+    deliveryLongitude: row.delivery_longitude,
     items: JSON.parse(row.items_json),
     subtotal: row.subtotal,
     shippingFee: row.shipping_fee,
@@ -129,7 +131,7 @@ async function notifyNewOrder(db, env, order) {
 async function notifyOrderStatus(db, env, orderNumber, status) {
   const row = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, total, payment_mode, is_midtrans, payment_method, status,
+      delivery_location, delivery_latitude, delivery_longitude, items_json, subtotal, shipping_fee, total, payment_mode, is_midtrans, payment_method, status,
       created_at, updated_at
     FROM orders WHERE order_number = ?
   `).bind(orderNumber).first();
@@ -359,8 +361,8 @@ async function createOrder(request, db, env) {
       INSERT INTO orders (
         order_number, customer_name, customer_phone, service_mode, delivery_address,
         delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, is_midtrans,
-        payment_method, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?)
+        payment_method, status, created_at, updated_at, delivery_latitude, delivery_longitude
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       orderNumber,
       order.customerName,
@@ -378,6 +380,8 @@ async function createOrder(request, db, env) {
       STATUS.pending,
       now,
       now,
+      order.deliveryLatitude,
+      order.deliveryLongitude,
     ),
     db.prepare(`
       INSERT INTO order_events (id, order_number, old_status, new_status, actor, created_at)
@@ -414,7 +418,7 @@ async function publicOrderStatus(db, orderNumber) {
 async function adminOrders(db, identity) {
   const rows = await db.prepare(`
     SELECT order_number, customer_name, customer_phone, service_mode, delivery_address,
-      delivery_location, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, is_midtrans,
+      delivery_location, delivery_latitude, delivery_longitude, items_json, subtotal, shipping_fee, platform_fee, total, payment_mode, is_midtrans,
       payment_method, status,
       created_at, updated_at
     FROM orders ORDER BY created_at DESC LIMIT 100
@@ -426,6 +430,8 @@ async function adminOrders(db, identity) {
     serviceMode: row.service_mode,
     deliveryAddress: row.delivery_address,
     deliveryLocation: row.delivery_location,
+    deliveryLatitude: row.delivery_latitude,
+    deliveryLongitude: row.delivery_longitude,
     items: JSON.parse(row.items_json),
     subtotal: row.subtotal,
     shippingFee: row.shipping_fee,

@@ -57,11 +57,14 @@ test("pesan order hanya mendukung admin", () => {
     serviceMode: "antar",
     deliveryLocation: "Kota",
     deliveryAddress: "Alamat Rahasia",
+    deliveryLatitude: -7.362,
+    deliveryLongitude: 109.9,
     items: [{ name: "Mie Jebew", variant: "Ori", quantity: 1, options: [], note: "" }],
     total: 10_000,
   };
   const adminText = formatOrderMessages(order, "admin").join("\n");
   assert.match(adminText, /628123456789/);
+  assert.match(adminText, /https:\/\/maps\.google\.com\/\?q=-7\.362,109\.9/);
   assert.match(adminText, /Mie Jebew/);
   assert.throws(() => formatOrderMessages(order, "kitchen"));
   assert.throws(() => formatOrderMessages(order, "owner"));

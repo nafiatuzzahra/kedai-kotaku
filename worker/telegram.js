@@ -27,6 +27,9 @@ export function formatOrderMessages(order, audience, status = order.status) {
   ];
   header.push(`Pemesan: ${order.customerName}`, `WhatsApp: ${order.customerPhone}`);
   if (order.deliveryAddress) header.push(`Alamat: ${order.deliveryAddress}`);
+  if (Number.isFinite(order.deliveryLatitude) && Number.isFinite(order.deliveryLongitude)) {
+    header.push(`Titik lokasi: https://maps.google.com/?q=${order.deliveryLatitude},${order.deliveryLongitude}`);
+  }
   header.push("", "Rincian:");
 
   const itemLines = order.items.map((item) => {

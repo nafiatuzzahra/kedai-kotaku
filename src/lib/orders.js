@@ -79,7 +79,13 @@ export function createWhatsAppUrl(phone, order) {
     `WhatsApp: ${order.customerPhone}`,
     `Jenis layanan: ${serviceLabels[order.serviceMode]}`,
     ...(order.serviceMode === "antar"
-      ? [`Lokasi: ${order.deliveryLocation}`, `Alamat: ${order.deliveryAddress}`]
+      ? [
+        `Lokasi: ${order.deliveryLocation}`,
+        `Alamat: ${order.deliveryAddress}`,
+        ...(Number.isFinite(order.deliveryLatitude) && Number.isFinite(order.deliveryLongitude)
+          ? [`Titik pengantaran: https://maps.google.com/?q=${order.deliveryLatitude},${order.deliveryLongitude}`]
+          : []),
+      ]
       : []),
     "",
     "Pesanan:",
