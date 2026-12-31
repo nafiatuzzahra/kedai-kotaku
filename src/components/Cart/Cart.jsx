@@ -307,40 +307,25 @@ function Cart({
                 </p>
               ) : showManualQrisCheckout ? (
                 <>
-                  <div className="rounded-2xl border border-stone-200 bg-white p-4 text-left shadow-sm">
-                    <p className="text-xs font-black uppercase tracking-wide text-stone-500">Total pembayaran</p>
-                    <p className="mt-1 text-2xl font-black text-[#37251f]">
-                      {`Rp ${serverOrder.total.toLocaleString("id-ID")}`}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-purple-50 p-4 text-left">
-                    <p className="text-sm font-black text-purple-950">Cara membayar</p>
-                    <ol className="mt-3 space-y-3 text-sm font-medium text-purple-950">
-                      <li className="flex gap-3">
-                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-xs font-black text-[#8136be]">1</span>
-                        <span>Pindai QRIS di bawah dan selesaikan pembayaran.</span>
-                      </li>
-                      <li className="flex gap-3">
-                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-xs font-black text-[#8136be]">2</span>
-                        <span>Konfirmasi lewat WhatsApp dan lampirkan bukti pembayaran.</span>
-                      </li>
-                    </ol>
-                  </div>
-                  <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                  <p className="text-sm font-semibold text-stone-600">
+                    Silakan bayar dengan memindai QRIS berikut.
+                  </p>
+                  <p className="text-3xl font-black text-[#37251f]">
+                    {`Rp ${serverOrder.total.toLocaleString("id-ID")}`}
+                  </p>
+                  <a
+                    href={serverOrder.manualQrisUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mx-auto block w-full max-w-xs"
+                  >
                     <img
                       src={serverOrder.manualQrisUrl}
                       alt="QRIS manual Kedai KotaKu"
-                      className="mx-auto h-auto w-full max-w-[240px] rounded-lg"
+                      className="mx-auto h-auto w-full rounded-xl border border-stone-200 bg-white"
                     />
-                    <a
-                      href={serverOrder.manualQrisUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-3 inline-block text-sm font-bold text-[#8136be] underline underline-offset-2"
-                    >
-                      Buka QRIS ukuran penuh
-                    </a>
-                  </div>
+                    <span className="mt-2 block text-sm font-bold text-[#8136be]">Buka gambar QRIS</span>
+                  </a>
                   <a
                     href={createWhatsAppUrl(settings.whatsapp, serverOrder)}
                     target="_blank"
@@ -351,7 +336,7 @@ function Cart({
                     Sudah bayar? Konfirmasi via WhatsApp
                   </a>
                   <p role="status" aria-live="polite" className="rounded-xl bg-stone-100 p-3 text-sm font-medium text-stone-700">
-                    {paymentFeedback?.message || "Setelah mengirim bukti pembayaran, tunggu konfirmasi dari kedai."}
+                    {paymentFeedback?.message || "Setelah mengirim bukti lewat WhatsApp, tunggu konfirmasi dari kedai."}
                   </p>
                 </>
               ) : (
