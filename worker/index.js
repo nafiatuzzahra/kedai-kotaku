@@ -30,7 +30,7 @@ const privilegedAdminRoles = new Set(["developer", "owner"]);
 const defaultStoreConfig = {
   ordersOpen: true,
   paymentMode: "manual",
-  manualQrisUrl: "/qris-manual.jpeg",
+  manualQrisUrl: "/qris-manual.png",
   minimumDeliveryItems: settings.minimumDeliveryItems,
   deliveryLocations: settings.deliveryLocations,
 };
@@ -331,11 +331,6 @@ async function createOrder(request, db, env) {
     error.status = 409;
     throw error;
   }
-  if (body.paymentMethod !== "cash" && config.paymentMode !== "automatic") {
-    const error = new Error("Pembayaran Midtrans otomatis belum diaktifkan oleh kedai.");
-    error.status = 503;
-    throw error;
-  }
   const catalogRows = await db.prepare("SELECT id, menu_json, available FROM menu_items").all();
   const catalog = catalogRows.results.map((row) => ({
     data: JSON.parse(row.menu_json),
@@ -348,7 +343,7 @@ async function createOrder(request, db, env) {
   const randomPart = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase();
   const orderNumber = `KK-${Date.now().toString(36).toUpperCase()}-${randomPart}`;
   const eventId = crypto.randomUUID();
-  const isMidtrans = order.paymentMethod !== "cash";
+  const isMidtrans = order.paymentMethod !== "cash" && config.paymentMode === "automatic";
   const paymentMode = isMidtrans ? "automatic" : "manual";
   const savedOrder = {
     ...order,

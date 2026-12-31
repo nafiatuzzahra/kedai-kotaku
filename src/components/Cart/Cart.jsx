@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { FaTrash } from "react-icons/fa";
+import { FaTrash, FaWhatsapp } from "react-icons/fa";
 import settings from "../../data/Setting";
 import { deliveryHours, isDeliveryAvailableAt } from "../../lib/delivery-hours";
-import { createOrder } from "../../lib/orders";
+import { createOrder, createWhatsAppUrl } from "../../lib/orders";
 
 function Cart({
   items,
@@ -11,6 +11,7 @@ function Cart({
   serviceMode,
   deliveryAddress,
   shippingRuleId,
+  paymentConfig,
   onCustomerNameChange,
   onCustomerPhoneChange,
   onServiceModeChange,
@@ -58,6 +59,7 @@ function Cart({
   const [website, setWebsite] = useState("");
   const activeOrderNumber = serverOrder?.orderNumber;
   const activeOrderPaymentMethod = serverOrder?.paymentMethod;
+  const activeOrderPaymentMode = serverOrder?.paymentMode;
   const activeOrderStatus = serverOrder?.status;
 
   useEffect(() => {
@@ -90,7 +92,9 @@ function Cart({
         if (paymentFeedback?.kind === "error") {
           setPaymentFeedback({
             kind: "status",
-            message: "Menunggu konfirmasi pembayaran dari Midtrans...",
+            message: activeOrderPaymentMode === "automatic"
+              ? "Menunggu konfirmasi pembayaran dari Midtrans..."
+              : "Menunggu konfirmasi pembayaran dari kedai...",
           });
         }
       } catch {
@@ -109,7 +113,7 @@ function Cart({
       active = false;
       window.clearTimeout(timeoutId);
     };
-  }, [open, activeOrderNumber, activeOrderPaymentMethod, activeOrderStatus, paymentFeedback?.kind]);
+  }, [open, activeOrderNumber, activeOrderPaymentMethod, activeOrderPaymentMode, activeOrderStatus, paymentFeedback?.kind]);
 
   if (!open) return null;
   const subtotal = items.reduce((sum, item) => sum + item.total * item.quantity, 0);
@@ -159,6 +163,13 @@ function Cart({
       setServerOrder(createdOrder);
       if (createdOrder.paymentMethod === "cash") {
         setPaymentFeedback({ kind: "status", message: "Bayar tunai saat pesanan diterima." });
+        return;
+      }
+      if (createdOrder.paymentMode === "manual") {
+        setPaymentFeedback({
+          kind: "status",
+          message: "Scan QRIS di bawah dan bayar sesuai total. Kedai akan mengonfirmasi pembayaran.",
+        });
         return;
       }
       if (!createdOrder.snapToken || !createdOrder.snapJsUrl || !createdOrder.snapClientKey) {
@@ -285,12 +296,31 @@ function Cart({
                   <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">
                     {serverOrder.paymentMethod === "cash"
                       ? "Pesanan tercatat. Bayar tunai saat pesanan diterima."
-                      : serverOrder.snapToken
+                      : serverOrder.paymentMode === "manual"
+                        ? "Scan QRIS ini dan bayar sesuai total. Kedai akan mengonfirmasi pembayaran secara manual."
+                        : serverOrder.snapToken
                         ? "Pesanan tercatat. Selesaikan pembayaran melalui Midtrans."
                         : "Pesanan tercatat, tetapi pembayaran belum siap dibuka."}
                   </p>
-                  {serverOrder.notificationWarning && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Pesanan tercatat, tetapi notifikasi Telegram ke kedai gagal dikirim.</p>}
                   <p className="text-2xl font-black">{`Rp ${serverOrder.total.toLocaleString("id-ID")}`}</p>
+                  {serverOrder.paymentMethod === "qris" && serverOrder.paymentMode === "manual" && serverOrder.manualQrisUrl && (
+                    <>
+                      <a href={serverOrder.manualQrisUrl} target="_blank" rel="noreferrer" className="mx-auto block w-full max-w-xs">
+                        <img src={serverOrder.manualQrisUrl} alt="QRIS manual Kedai KotaKu" className="w-full rounded-xl border border-stone-200 bg-white" />
+                        <span className="mt-2 block text-sm font-bold text-[#8136be]">Buka gambar QRIS</span>
+                      </a>
+                      <a
+                        href={createWhatsAppUrl(settings.whatsapp, serverOrder)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 py-3 font-bold text-white hover:bg-green-700"
+                      >
+                        <FaWhatsapp size={20} />
+                        Sudah bayar? Konfirmasi via WhatsApp
+                      </a>
+                      <p className="text-xs text-stone-500">Kirim pesan yang sudah disiapkan, lalu lampirkan bukti pembayaran agar kedai dapat memproses pesanan.</p>
+                    </>
+                  )}
                 </>
               )}
               {!paymentSucceeded && paymentFeedback && (
@@ -380,7 +410,7 @@ function Cart({
                   <legend className="text-xs font-black tracking-wide text-[#8136be]">PILIH PEMBAYARAN</legend>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     {[
-                      ["qris", "Metode pembayaran lain", "Pilih cara pembayaran online pada halaman Midtrans."],
+                      ["qris", paymentConfig.paymentMode === "automatic" ? "Metode pembayaran lain" : "QRIS manual", paymentConfig.paymentMode === "automatic" ? "Pilih cara pembayaran online pada halaman Midtrans." : "Scan QRIS setelah pesanan dibuat; pembayaran dikonfirmasi oleh kedai."],
                       ["cash", "Bayar di tempat", "Bayar tunai saat pesanan diterima."],
                     ].map(([value, label, description]) => (
                       <label key={value} className={`cursor-pointer rounded-lg border p-3 text-sm ${paymentMethod === value ? "border-[#e7007d] bg-pink-50 text-[#e7007d]" : "border-pink-200 bg-white text-stone-700"}`}>
@@ -421,7 +451,7 @@ function Cart({
             <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="font-bold text-stone-600">Total pesanan</span><span className="text-xl font-black text-[#37251f]">Rp {total.toLocaleString("id-ID")}</span></div>
             {errorMessage && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{errorMessage}</p>}
             <button disabled={!canSend || submitting} onClick={submitOrder} className={`mt-3 w-full rounded-xl py-3 text-center font-bold text-white ${canSend && !submitting ? "bg-[#e7007d] hover:bg-[#ca006d]" : "cursor-not-allowed bg-stone-300"}`}>{submitting ? "Membuat pesanan..." : paymentMethod === "cash" ? "Pesan, bayar di tempat" : "Pesan dan bayar"}</button>
-            <p className="mt-2 text-xs text-stone-500">{paymentMethod === "cash" ? "Pesanan akan menunggu konfirmasi pembayaran oleh kedai melalui Telegram." : "Snap akan menampilkan metode pembayaran yang aktif pada akun Midtrans."}</p>
+            <p className="mt-2 text-xs text-stone-500">{paymentMethod === "cash" ? "Pesanan akan menunggu konfirmasi pembayaran oleh kedai melalui Telegram." : paymentConfig.paymentMode === "automatic" ? "Snap akan menampilkan metode pembayaran yang aktif pada akun Midtrans." : "QRIS manual akan ditampilkan setelah pesanan dibuat."}</p>
             <button onClick={onClearOrder} className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-stone-500 hover:bg-stone-100">Selesai, kosongkan keranjang</button>
           </div>
         )}

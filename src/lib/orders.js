@@ -94,7 +94,13 @@ export function createWhatsAppUrl(phone, order) {
     "",
     ...(order.paymentMethod === "cash"
       ? ["Mohon siapkan pembayaran tunai saat pesanan diterima."]
-      : ["Mohon konfirmasi pembayaran beserta bukti transfer melalui WhatsApp."]),
+      : order.paymentMode === "manual"
+        ? [
+          "Saya sudah membayar menggunakan QRIS.",
+          "Mohon cek pembayaran dan proses pesanan saya.",
+          "Bukti pembayaran akan saya lampirkan pada chat ini.",
+        ]
+        : ["Mohon selesaikan pembayaran melalui Midtrans."]),
   ].join("\n");
 
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;

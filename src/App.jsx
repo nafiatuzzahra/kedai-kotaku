@@ -17,6 +17,10 @@ function Storefront() {
   const [serviceMode, setServiceMode] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [shippingRuleId, setShippingRuleId] = useState("");
+  const [paymentConfig, setPaymentConfig] = useState({
+    paymentMode: "manual",
+    manualQrisUrl: "/qris-manual.png",
+  });
   const cartCount = useMemo(
     () => cart.reduce((total, item) => total + item.quantity, 0),
     [cart],
@@ -57,9 +61,11 @@ function Storefront() {
       serviceMode={serviceMode}
       deliveryAddress={deliveryAddress}
       shippingRuleId={shippingRuleId}
+      paymentConfig={paymentConfig}
       onServiceModeChange={setServiceMode}
       onDeliveryAddressChange={setDeliveryAddress}
       onShippingRuleChange={setShippingRuleId}
+      onPaymentConfigChange={setPaymentConfig}
       isCartOpen={isCartOpen}
       onOpenCart={() => setIsCartOpen(true)}
       onCloseCart={() => setIsCartOpen(false)}

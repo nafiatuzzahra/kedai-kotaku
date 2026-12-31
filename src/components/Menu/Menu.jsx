@@ -5,7 +5,7 @@ import MenuTabs from "./MenuTabs";
 import MenuBook from "./MenuBook";
 import MenuModal from "./MenuModal";
 
-function Menu({ onAddToCart }) {
+function Menu({ onAddToCart, onPaymentConfigChange }) {
   const [active, setActive] = useState("Makanan");
   const [selectedMenu, setSelectedMenu] = useState(null);
   const [catalog, setCatalog] = useState([...makanan, ...minuman]);
@@ -21,6 +21,14 @@ function Menu({ onAddToCart }) {
       .then(async (response) => {
         if (!response.ok) throw new Error("Katalog server belum tersedia.");
         const data = await response.json();
+        if (activeRequest) {
+          onPaymentConfigChange({
+            paymentMode: data.paymentMode === "automatic" ? "automatic" : "manual",
+            manualQrisUrl: typeof data.manualQrisUrl === "string" && data.manualQrisUrl
+              ? data.manualQrisUrl
+              : "/qris-manual.png",
+          });
+        }
         if (activeRequest && Array.isArray(data.items) && data.items.length) {
           setCatalog(data.items);
           setCatalogOnline(true);
@@ -33,7 +41,7 @@ function Menu({ onAddToCart }) {
     return () => {
       activeRequest = false;
     };
-  }, []);
+  }, [onPaymentConfigChange]);
 
   return (
     <section id="menu" className="bg-gradient-to-b from-[#fffdf7] via-[#fff7fb] to-[#f1fbff] py-16 sm:py-24">
