@@ -25,6 +25,8 @@ function Cart({
   onRemove,
 }) {
   const storeCoordinates = paymentConfig.storeCoordinates || settings.storeCoordinates;
+  const [deliveryPoint, setDeliveryPoint] = useState(null);
+  const [currentTime, setCurrentTime] = useState(() => new Date());
   const deliveryDistanceKm = serviceMode === "antar" && deliveryPoint
     ? calculateDistanceKm(storeCoordinates, deliveryPoint)
     : null;
@@ -40,8 +42,6 @@ function Cart({
     : "";
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity), 0);
   const deliveryEligible = itemCount >= settings.minimumDeliveryItems;
-  const [deliveryPoint, setDeliveryPoint] = useState(null);
-  const [currentTime, setCurrentTime] = useState(() => new Date());
   const deliveryAvailable = isDeliveryAvailableAt(currentTime);
   const canSend = Boolean(
     customerName.trim()
